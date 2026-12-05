@@ -25,8 +25,11 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 ## Install
 
 Today `install.sh` copies the files under `template/` into your repo. It
-won't overwrite a file you already have unless you pass `--force`. A full
-quickstart, with settings merging and a walkthrough, comes in a later release.
+won't overwrite a file you already have unless you pass `--force`. It writes
+only inside your repo: if a folder or file it would write to there (such as
+`.claude/`) is a symlink, it refuses and copies nothing, even with `--force`.
+A full quickstart, with settings merging and a walkthrough, comes in a later
+release.
 
 There are two ways to run it.
 
