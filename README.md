@@ -1,4 +1,11 @@
-# claude-code-starter
+# Claude Code Starter
+
+[![CI](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/ci.yml?branch=main&label=CI)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/ci.yml)
+[![Release status](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/release.yml?branch=main&label=release%20status)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/McCarthyCode/claude-code-starter?sort=semver&label=latest%20release)](https://github.com/McCarthyCode/claude-code-starter/releases/latest)
+[![License](https://img.shields.io/github/license/McCarthyCode/claude-code-starter)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.13-blue?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
 
 > **Status: work in progress.** The pieces below are landing one release at a
 > time. Until the quickstart is finished, treat this repo as a preview.
@@ -26,6 +33,17 @@ git clone https://github.com/McCarthyCode/claude-code-starter.git
 Today `install.sh` copies the files under `template/` into your repo. It
 won't overwrite a file you already have unless you pass `--force`. A full
 quickstart, with settings merging and a walkthrough, comes in a later release.
+
+## Supported platforms
+
+- **Linux** and **macOS** are supported. CI tests every change on Ubuntu and
+  macOS.
+- **Windows via [WSL](https://learn.microsoft.com/windows/wsl/)** is
+  supported: run Claude Code and the installer inside your WSL distribution.
+- **Native Windows isn't supported.** There, Claude Code runs hooks through Git
+  Bash, with different Python launchers, paths and line endings, which the hooks
+  don't handle yet. Native support may come in a later release if there's
+  demand.
 
 ## Layout
 
