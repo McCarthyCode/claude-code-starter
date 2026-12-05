@@ -24,14 +24,48 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 
 ## Install
 
+Today `install.sh` copies the files under `template/` into your repo. It
+won't overwrite a file you already have unless you pass `--force`. A full
+quickstart, with settings merging and a walkthrough, comes in a later release.
+
+There are two ways to run it.
+
+### Option 1: run the installer yourself
+
 ```sh
 git clone https://github.com/McCarthyCode/claude-code-starter.git
 ./claude-code-starter/install.sh /path/to/your/repo
 ```
 
-Today `install.sh` copies the files under `template/` into your repo. It
-won't overwrite a file you already have unless you pass `--force`. A full
-quickstart, with settings merging and a walkthrough, comes in a later release.
+### Option 2: let Claude Code do it
+
+Start Claude Code in your repo and paste this prompt. It has Claude read the
+installer before running it, stop and ask you before overwriting anything, and
+leave committing to you. Claude Code asks your permission before each command,
+as usual.
+
+```text
+Install claude-code-starter (https://github.com/McCarthyCode/claude-code-starter)
+into this repository:
+
+1. Clone it with `git clone --depth 1` into a new temporary folder outside
+   this repo, for example one made by `mktemp -d`.
+2. Read install.sh from that clone in full. Before running it, tell me in a
+   few lines what it will do.
+3. Run that install.sh with the root of this repo as its only argument
+   (`git rev-parse --show-toplevel`). Don't pass --force.
+4. If it reports conflicts, it copies nothing. Show me each conflicting file
+   and how it differs from the starter's version, then ask me whether to
+   re-run with --force. Only pass --force if I say yes.
+5. Show me what changed with `git status`, then delete the temporary clone.
+   Don't commit or push anything; I'll review and commit myself.
+6. Finally, read the CLAUDE.md that was installed and offer to fill in its
+   TODO sections from what you can learn about this repo. Ask before editing it.
+```
+
+To undo an install before you commit, `git restore <file>` puts back a
+file that `--force` replaced, and `git clean -n` previews removing the files
+the installer added.
 
 ## Supported platforms
 
