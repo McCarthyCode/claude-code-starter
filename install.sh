@@ -12,15 +12,17 @@
 #     template/CLAUDE.md              ->  /path/to/repo/CLAUDE.md
 #     template/.claude/settings.json  ->  /path/to/repo/.claude/settings.json
 #
-#   It touches nothing else in the target: no git commands, no network access,
-#   nothing outside the target folder, and no files that aren't in template/.
+#   It touches nothing else: no git commands, no network access, and no files
+#   in the target that aren't in template/. It writes only inside the target
+#   folder, with one exception: if a folder inside the target (such as
+#   .claude/) is itself a symlink, files are written where that symlink points.
 #
 # Your existing files are safe
 #   - A file that's already identical to the template is skipped, so running
 #     the script twice is harmless.
 #   - A file that exists but differs from the template is a "conflict". If
 #     there are any conflicts, the script lists them all and exits without
-#     copying anything, so you never end up with a half-finished install.
+#     copying anything, so a refused install never leaves a half-finished one.
 #   - --force replaces conflicting files with the template's version. Commit
 #     or back up your own versions first if you want to keep them.
 #   (Merging into an existing .claude/settings.json comes in a later release;
@@ -28,7 +30,10 @@
 #
 # Exit codes
 #   0  installed (or already up to date)
-#   1  refused: bad target, or conflicts without --force
+#   1  refused or failed: bad target, conflicts without --force, a directory
+#      where the template has a file, a broken copy of the starter (template/
+#      missing or empty), or a failed copy (set -e then exits with the failing
+#      command's own status, usually 1)
 #   2  bad command-line arguments
 #
 # Portability: this runs on Linux, macOS and Windows via WSL. It sticks to the
