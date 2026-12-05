@@ -40,9 +40,9 @@ git clone https://github.com/McCarthyCode/claude-code-starter.git
 ### Option 2: let Claude Code do it
 
 Start Claude Code in your repo and paste this prompt. It has Claude read the
-installer before running it, stop and ask you before overwriting anything, and
-leave committing to you. Claude Code asks your permission before each command,
-as usual.
+installer and list what it will copy before running it, stop and ask you
+before overwriting anything, and leave committing to you. Depending on your
+permission settings, Claude Code also asks before each command it runs.
 
 ```text
 Install claude-code-starter (https://github.com/McCarthyCode/claude-code-starter)
@@ -51,7 +51,8 @@ into this repository:
 1. Clone it with `git clone --depth 1` into a new temporary folder outside
    this repo, for example one made by `mktemp -d`.
 2. Read install.sh from that clone in full. Before running it, tell me in a
-   few lines what it will do.
+   few lines what it will do, and list the files under template/ that it
+   will copy into this repo.
 3. Run that install.sh with the root of this repo as its only argument
    (`git rev-parse --show-toplevel`). Don't pass --force.
 4. If it reports conflicts, it copies nothing. Show me each conflicting file
@@ -63,9 +64,9 @@ into this repository:
    TODO sections from what you can learn about this repo. Ask before editing it.
 ```
 
-To undo an install before you commit, `git restore <file>` puts back a
-file that `--force` replaced, and `git clean -n` previews removing the files
-the installer added.
+To undo an install before you commit: `install.sh` prints every file it
+copied. Delete the ones you don't want, and use `git restore <file>` to bring
+back a tracked file that `--force` replaced.
 
 ## Supported platforms
 
