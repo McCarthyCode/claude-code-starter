@@ -1,0 +1,17 @@
+# Personal, per-clone Claude Code instructions and worktrees.
+CLAUDE.local.md
+.claude/worktrees/
+.claude/settings.local.json
+
+# Bot identity config: App ID, installation ID and key path. Never commit it.
+.claude/bot-identity.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS
+.DS_Store

@@ -1,0 +1,99 @@
+# Checks every PR to main. See docs/maintaining.md ("CI") for what each job
+# covers. These checks are advisory: the branch ruleset requires only the
+# release label and runbook checks.
+# Read-only: no job writes to the repo, comments, merges or uses a secret.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pytest:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS too, because install.sh must run on its bash 3.2 and BSD tools.
+        os: [ubuntu-latest, macos-latest]
+        # Both ends of the supported range: the oldest maintained Python and
+        # the newest release. Keep in step with requires-python in
+        # pyproject.toml.
+        python: ["3.11", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install test requirements
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run pytest
+        run: python -m pytest
+
+  shellcheck:
+    name: Lint shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run shellcheck
+        run: |
+          set -euo pipefail
+          # Tracked *.sh files, plus any tracked file with a sh/bash shebang
+          # (scripts such as hooks often have no extension).
+          mapfile -t scripts < <(
+            {
+              git ls-files -- '*.sh'
+              git ls-files -z | xargs -0 awk \
+                'FNR == 1 && /^#!.*(\/|env[[:space:]]+)(ba|da|k)?sh([[:space:]]|$)/ { print FILENAME } { nextfile }'
+            } | sort -u
+          )
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "::notice::No shell scripts to check."
+            exit 0
+          fi
+          shellcheck --version
+          printf 'Checking %s\n' "${scripts[@]}"
+          shellcheck -- "${scripts[@]}"
+
+  actionlint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run actionlint
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color

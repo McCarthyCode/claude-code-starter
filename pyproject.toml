@@ -1,0 +1,9 @@
+# Not a package: this section only records the supported Python range.
+[project]
+name = "claude-code-starter"
+dynamic = ["version"]
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

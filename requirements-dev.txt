@@ -1,0 +1,2 @@
+# Test dependencies for this repo (not for repos the starter is installed into).
+pytest==8.4.2
