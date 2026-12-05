@@ -1,11 +1,11 @@
 # Claude Code Starter
 
 [![CI](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/ci.yml?branch=main&label=CI)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/ci.yml)
-[![Release status](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/release.yml?branch=main&label=release%20status)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/McCarthyCode/claude-code-starter?sort=semver&label=latest%20release)](https://github.com/McCarthyCode/claude-code-starter/releases/latest)
-[![License](https://img.shields.io/github/license/McCarthyCode/claude-code-starter)](LICENSE.txt)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
-[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](#requirements)
+[![release](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/release.yml?branch=main&label=release)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/release.yml)
+[![latest](https://img.shields.io/github/v/release/McCarthyCode/claude-code-starter?sort=semver&label=latest)](https://github.com/McCarthyCode/claude-code-starter/releases/latest)
+[![license](https://img.shields.io/github/license/McCarthyCode/claude-code-starter?label=license)](LICENSE.txt)
+[![platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
+[![python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](#requirements)
 
 > **Status: work in progress.** The pieces below are landing one release at a
 > time. Until the quickstart is finished, treat this repo as a preview.
@@ -155,6 +155,44 @@ docs/                guides for using and maintaining the starter
 
 Planned, and not here yet: the bot identity setup guide, the slash commands
 and skills, and the walkthrough.
+
+## How releases work
+
+Versions follow [Semantic Versioning 2.0.0](https://semver.org/):
+
+> Given a version number MAJOR.MINOR.PATCH, increment the:
+>
+> 1. MAJOR version when you make incompatible API changes
+> 2. MINOR version when you add functionality in a backward compatible manner
+> 3. PATCH version when you make backward compatible bug fixes
+>
+> Additional labels for pre-release and build metadata are available as
+> extensions to the MAJOR.MINOR.PATCH format.
+
+Here the "API" is what your repo depends on once the starter is installed:
+
+- the files `install.sh` installs and where they land (`CLAUDE.md`,
+  `.claude/settings.json`, `.claude/guardrails.json`, `.claude/hooks/`);
+- the `guardrails.json` format (see [docs/guardrails.md](docs/guardrails.md));
+- the hook registrations and permission rules in `.claude/settings.json`;
+- `install.sh`'s command line and flags (`--force`).
+
+The bot identity config format joins this list when the bot identity setup
+ships. This repo doesn't use pre-release or build labels.
+
+Every pull request to `main` carries exactly one release label:
+`release:patch`, `release:minor` or `release:major`, or `release:none` for a
+change to this repo's own docs, which releases nothing on its own. When a
+labelled PR merges, the Release workflow bumps the latest tag by that part and
+publishes a GitHub release with generated notes.
+[docs/maintaining.md](docs/maintaining.md#releases) has the details, including
+how several PRs combine and how to release by hand.
+
+Tags, and the "latest" badge above, read `vX.Y.Z`, for example `v0.2.0`. The
+version itself is `X.Y.Z`; as the
+[semver FAQ](https://semver.org/#is-v123-a-semantic-version) puts it, "v1.2.3"
+is not a semantic version, but prefixing one with `v` is a common way to show
+it's a version number in a tag name.
 
 ## Security
 
