@@ -10,7 +10,7 @@ Every PR to `main` runs these workflows:
 | --- | --- | --- | --- |
 | `release-label.yml` | **Exactly one release label** | yes | The PR has exactly one of `release:none`, `release:patch`, `release:minor`, `release:major`. |
 | `runbook.yml` | **Runbook for this PR** | yes | The PR adds or changes `docs/runbooks/NNN.md`, where NNN is its own number zero-padded to 3 digits (PR 7 → `docs/runbooks/007.md`). |
-| `ci.yml` | Tests (ubuntu-latest, macos-latest) | no | `python -m pytest`, including an end-to-end run of `install.sh` into a throwaway git repo. |
+| `ci.yml` | Tests (ubuntu-latest / macos-latest, Python 3.11 / 3.15) | no | `python -m pytest` on both operating systems at both ends of the supported Python range, including an end-to-end run of `install.sh` into a throwaway git repo. |
 | `ci.yml` | Lint shell scripts | no | `shellcheck` on every tracked `*.sh` file and every tracked file with a `sh` or `bash` shebang. |
 | `ci.yml` | Lint workflows | no | `actionlint` on `.github/workflows/`, at a pinned, checksum-verified version. |
 

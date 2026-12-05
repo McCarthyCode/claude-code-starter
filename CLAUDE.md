@@ -16,6 +16,10 @@ installed into another repo with one command (`install.sh`).
   becomes `<repo>/.claude/...`).
 - `install.sh`: `./install.sh [--force] /path/to/repo`. Bash, must run on the
   bash 3.2 that ships with macOS (no `mapfile`, no associative arrays).
+- Python: 3.11 (the oldest maintained release) through 3.15, standard
+  library only in anything under `template/`. `requires-python` in
+  `pyproject.toml` and the CI test matrix record the range; change them
+  together.
 - `tests/`: pytest. `test_install.py` runs `install.sh` end to end into a
   temporary git repo.
 - `docs/`: `maintaining.md` (CI and releases) and `runbooks/NNN.md` (one per
@@ -56,7 +60,7 @@ here, put them in `CLAUDE.local.md`, which is gitignored.
 - **No infrastructure details** in code, docs, commits or PR text: no host or
   machine names, usernames, home paths, App or installation IDs, key paths or
   tokens. Describe test results by platform and toolchain (for example "Linux,
-  Python 3.13").
+  Python 3.11").
 
 ## Workflows
 
