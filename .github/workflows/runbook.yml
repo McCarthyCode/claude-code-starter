@@ -1,0 +1,54 @@
+# Checks that every PR to main adds or changes its own runbook at
+# docs/runbooks/NNN.md, where NNN is the PR number zero-padded to 3 digits
+# (PR 55 -> docs/runbooks/055.md), the repo's convention. See
+# docs/maintaining.md ("CI").
+#
+# Only the PR's own changes count: a runbook with this number that's already on
+# main, or one the PR deletes, doesn't pass. The changed files come from the API,
+# so the job needs no checkout, and its token can only read pull requests.
+name: Runbook
+
+on:
+  pull_request:
+    branches: [main]
+    # "edited" covers a PR retargeted to main from another branch.
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+# Only the newest push matters.
+concurrency:
+  group: runbook-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  runbook:
+    name: Runbook for this PR
+    # Dependabot's PRs only bump pinned versions and have no runbook to write, so
+    # they're exempt. A skipped job reports as passing.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Check the PR's changed files
+        run: |
+          set -euo pipefail
+          # The PR number zero-padded to 3 digits, e.g. 55 -> docs/runbooks/055.md.
+          expected="docs/runbooks/$(printf '%03d' "$PR_NUMBER").md"
+          # Files the PR adds, modifies or renames into place; not ones it removes.
+          changed=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate \
+            --jq '.[] | select(.status != "removed") | .filename')
+
+          if grep -Fxq -- "$expected" <<<"$changed"; then
+            echo "Runbook: $expected"
+            exit 0
+          fi
+
+          echo "::error::This PR doesn't add or change its runbook. Add $expected (the PR number zero-padded to 3 digits) to this PR."
+          exit 1

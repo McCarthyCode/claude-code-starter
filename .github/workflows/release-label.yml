@@ -1,0 +1,51 @@
+# Checks that every PR to main carries exactly one release label, so the release
+# workflow knows which part of the version to bump, or that the PR cuts no
+# release at all. See docs/maintaining.md ("Releases").
+#
+# The labels come from the event payload, so the job makes no API call and needs
+# no token scope. It's a separate workflow from ci.yml so that adding or removing
+# a label re-runs only this check, not the whole build.
+name: Release label
+
+on:
+  pull_request:
+    branches: [main]
+    # "edited" covers a PR retargeted to main from another branch.
+    types: [opened, reopened, synchronize, labeled, unlabeled, edited]
+
+permissions: {}
+
+# Only the newest label state matters.
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-label:
+    name: Exactly one release label
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+    steps:
+      - name: Check the PR's labels
+        run: |
+          set -euo pipefail
+          wanted='["release:none", "release:patch", "release:minor", "release:major"]'
+          found=$(jq -r --argjson wanted "$wanted" \
+            '[.[] | select(. as $l | $wanted | index($l))] | join(", ")' <<<"$LABELS")
+          count=$(jq --argjson wanted "$wanted" \
+            '[.[] | select(. as $l | $wanted | index($l))] | length' <<<"$LABELS")
+
+          if [ "$count" -eq 1 ]; then
+            echo "Release label: $found"
+            exit 0
+          fi
+
+          if [ "$count" -eq 0 ]; then
+            echo "::error::This PR has no release label. Add exactly one of release:none (docs only, no release), release:patch, release:minor or release:major."
+          else
+            echo "::error::This PR has $count release labels ($found). Keep exactly one of release:none, release:patch, release:minor or release:major."
+          fi
+          exit 1
