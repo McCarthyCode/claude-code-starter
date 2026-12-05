@@ -725,12 +725,14 @@ class Context:
         self.project = project
         self.cwd = cwd
         self.vars = variables
+        self.base_vars = dict(variables)  # the hook's own environment
         self.assigned = set()  # variables set by the command itself
         self.head_moved = False  # an earlier part switched branches
         self.head_branch = None  # and to this one, if known
 
     def child(self):
         c = Context(self.rules, self.project, self.cwd, dict(self.vars))
+        c.base_vars = self.base_vars
         c.assigned = set(self.assigned)
         c.head_moved = self.head_moved
         c.head_branch = self.head_branch
@@ -1045,6 +1047,8 @@ def check_rm(args, from_stdin, ctx):
 
     for a in targets:
         check_protected_write(a.text, ctx, "deleting", ancestors=True)
+        if (a.text.endswith("/") or a.text.endswith("/.")) and not a.unknown:
+            check_protected_write(os.path.realpath(ctx.abspath(a.text)), ctx, "deleting", ancestors=True)
         if a.has_glob and not a.unknown:
             for match in sorted(glob.glob(ctx.abspath(a.text)))[:500]:
                 check_protected_write(match, ctx, "deleting", ancestors=True)
@@ -1077,8 +1081,11 @@ def check_rm(args, from_stdin, ctx):
             else:
                 matches = [full]
             home = ctx.vars.get("HOME")
+            follow = a.text.endswith("/") or a.text.endswith("/.")
             for m in matches:
-                p = real(m)
+                # rm follows a symlink named with a trailing slash ("link/")
+                # and deletes what it points at.
+                p = os.path.realpath(m) if follow else real(m)
                 if fold(p) == fold(ctx.project):
                     block(rule, f"`rm -r {a.text}` would delete the project root ({ctx.project})")
                 if within(ctx.project, p):
@@ -1093,7 +1100,7 @@ def outside_roots(rule, ctx):
     roots = []
     for entry in rule.get("allow_outside", []):
         word = Lexer(entry).read_word()
-        r = resolve(word, ctx.vars)
+        r = resolve(word, ctx.base_vars)
         if r.unknown or not r.text or not os.path.isabs(r.text):
             continue
         roots.append(os.path.realpath(r.text))
@@ -1190,7 +1197,8 @@ def check_git(args, env_names, ctx, depth, alias_depth=0):
             break
     if i >= len(args):
         return
-    if not os.path.isdir(cwd):
+    cwd_known = os.path.isdir(cwd)
+    if not cwd_known:
         cwd = ctx.project
     sub = args[i].text
     rest = args[i + 1:]
@@ -1292,6 +1300,8 @@ def check_git(args, env_names, ctx, depth, alias_depth=0):
         nonlocal current
         if ctx.head_moved:
             return ctx.head_branch
+        if not cwd_known:
+            return None  # a folder that doesn't exist yet, such as a new worktree
         if current is None:
             current = run_git(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd) or ""
         return current or None

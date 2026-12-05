@@ -376,6 +376,7 @@ BASH_CASES = [
     ("git switch -c new-branch && git push", None),
     ("git checkout --detach && git push", DEFAULT),
     ("git rebase main && git push origin feature", None),
+    ("git worktree add ../w main && cd ../w && git push", DEFAULT),
     ("git rebase origin/main main && git push", DEFAULT),
     ("git bisect start && git push", DEFAULT),
     ("chmod +x scripts/run.sh", None),
@@ -656,6 +657,35 @@ def test_temporary_folders_are_allowed_by_default(tmp_path):
         (f"rm -rf {project}/..", RM),
         ("rm -rf ~", RM),
         ("rm -rf /etc", RM),
+        # The command can't move the allowed folder.
+        ("export TMPDIR=/etc; rm -rf /etc/x", RM),
+        ("TMPDIR=/usr; rm -rf /usr/x", RM),
+    ]
+    for command, expected in cases:
+        result = run_hook(project, "Bash", {"command": command}, home=home)
+        assert decision(result) == expected, (command, result.stdout)
+
+
+def test_trailing_slash_follows_symlinks(tmp_path):
+    project = make_project(tmp_path, temp_allowed=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    (project / "build2").symlink_to("/")
+    (project / "cache").symlink_to(home)
+    (project / "out").mkdir()
+    (project / "out-link").symlink_to(project / "out")
+    scratch = tmp_path / "x"
+    scratch.mkdir()
+    (scratch / "lnk").symlink_to("/etc")
+    (scratch / "repo-link").symlink_to(project)
+    cases = [
+        ("rm -rf build2/", RM),
+        ("rm -rf cache/", RM),
+        (f"rm -rf {scratch}/lnk/", RM),
+        (f"rm -rf {scratch}/repo-link/", RM),
+        (f"rm -rf {scratch}/lnk", None),  # removes only the link
+        ("rm -rf build2", None),  # removes only the link
+        ("rm -rf out-link/", None),  # points inside the project
     ]
     for command, expected in cases:
         result = run_hook(project, "Bash", {"command": command}, home=home)
