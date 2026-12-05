@@ -21,9 +21,12 @@ installed into another repo with one command (`install.sh`).
   `pyproject.toml` and the CI test matrix record the range; change them
   together.
 - `tests/`: pytest. `test_install.py` runs `install.sh` end to end into a
-  temporary git repo.
-- `docs/`: `maintaining.md` (CI and releases) and `runbooks/NNN.md` (one per
-  PR).
+  temporary git repo; `test_guardrails.py` feeds the guardrail hook
+  Claude Code's hook JSON, case by case.
+- `docs/`: `maintaining.md` (CI and releases), `guardrails.md` (the guardrail
+  hook and the `guardrails.json` format) and `runbooks/NNN.md` (one per PR).
+- `SECURITY.md`: supported versions, private reporting, and scope. Update its
+  scope when a PR ships something security-relevant.
 - `.github/workflows/`: `ci.yml` (pytest, shellcheck, actionlint),
   `release-label.yml`, `runbook.yml` and `release.yml`.
 

@@ -12,6 +12,8 @@
 #     template/CLAUDE.md              ->  /path/to/repo/CLAUDE.md
 #     template/.claude/settings.json  ->  /path/to/repo/.claude/settings.json
 #
+#   Hook scripts (anything under .claude/hooks/) are made executable.
+#
 #   It touches nothing else: no git commands, no network access, and no files
 #   in the target that aren't in template/. It writes only inside the target
 #   folder. The target itself may be a symlink (it's resolved first), but a
@@ -227,6 +229,17 @@ for rel in "${files[@]}"; do
   cp "$src" "$dest"
   echo "  $rel"
   copied=$((copied + 1))
+done
+
+# ---------------------------------------------------------------------------
+# 6. Make the hooks executable. cp keeps the template's mode bits, but a copy
+#    of the starter that lost them (a zip download, say) would install hooks
+#    Claude Code can't run, so set them explicitly, on skipped files too.
+# ---------------------------------------------------------------------------
+for rel in "${files[@]}"; do
+  case $rel in
+    .claude/hooks/*) chmod +x "$target/$rel" ;;
+  esac
 done
 
 echo "Installed into $target: $copied copied, $unchanged already up to date."

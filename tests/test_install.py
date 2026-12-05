@@ -241,3 +241,22 @@ def test_help(home):
     result = run_install("--help", home=home)
     assert result.returncode == 0
     assert "Usage:" in result.stdout
+
+
+def test_hooks_are_installed_executable(repo, home, tmp_path):
+    hooks = [rel for rel in template_files() if rel.parts[:2] == (".claude", "hooks")]
+    assert hooks, "the template should ship at least one hook"
+    # Even from a copy of the starter whose hooks lost their execute bit.
+    starter = tmp_path / "starter"
+    shutil.copytree(ROOT / "template", starter / "template")
+    shutil.copy2(INSTALL, starter / "install.sh")
+    for rel in hooks:
+        (starter / "template" / rel).chmod(0o644)
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C"}
+    result = subprocess.run(
+        ["bash", str(starter / "install.sh"), str(repo)],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    for rel in hooks:
+        assert os.access(repo / rel, os.X_OK), f"{rel} is not executable"
