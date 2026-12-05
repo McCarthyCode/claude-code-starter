@@ -175,18 +175,24 @@ Here the "API" is what your repo depends on once the starter is installed:
   `.claude/settings.json`, `.claude/guardrails.json`, `.claude/hooks/`);
 - the `guardrails.json` format (see [docs/guardrails.md](docs/guardrails.md));
 - the hook registrations and permission rules in `.claude/settings.json`;
-- `install.sh`'s command line and flags (`--force`).
+- `install.sh`'s command line and flags (`--force`);
+- the [requirements](#requirements) an install depends on: the oldest
+  supported `python3` (3.11) and Claude Code version (v2.1.295). Raising
+  either one is a breaking change.
 
 The bot identity config format joins this list when the bot identity setup
-ships. This repo doesn't use pre-release or build labels.
+ships. This repo doesn't use pre-release or build labels. While the version is
+`0.x`, the starter is still taking shape, and as semver allows for `0.y.z`,
+a minor release may break things; from `1.0.0` on, only a major release will.
 
 Every pull request to `main` carries exactly one release label:
-`release:patch`, `release:minor` or `release:major`, or `release:none` for a
-change to this repo's own docs, which releases nothing on its own. When a
-labelled PR merges, the Release workflow bumps the latest tag by that part and
-publishes a GitHub release with generated notes.
-[docs/maintaining.md](docs/maintaining.md#releases) has the details, including
-how several PRs combine and how to release by hand.
+`release:patch`, `release:minor`, `release:major`, or `release:none` for a
+change to this repo's own docs. On each push to `main`, the Release workflow
+bumps the latest `vX.Y.Z` tag by the highest label among the PRs merged since
+that tag and publishes a GitHub release with generated notes. If they're all
+`release:none`, nothing is released, and those changes go out with the next
+release. [docs/maintaining.md](docs/maintaining.md#releases) has the details,
+including how to release by hand.
 
 Tags, and the "latest" badge above, read `vX.Y.Z`, for example `v0.2.0`. The
 version itself is `X.Y.Z`; as the
