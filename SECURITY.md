@@ -24,6 +24,8 @@ In scope:
   hook. See [Guardrails](README.md#guardrails) for what the rules cover.
 - **The installer.** `install.sh` doing something unsafe in the target repo,
   such as overwriting a file without `--force` or writing outside the target.
+  It refuses to write through a symlinked destination, even with `--force`,
+  so a way to make it do so is in scope.
 - **Secret leaks.** The hooks revealing the contents of a secret file, or
   other secrets, in their output or logs.
 

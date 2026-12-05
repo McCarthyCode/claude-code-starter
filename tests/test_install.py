@@ -168,7 +168,7 @@ def test_refuses_nested_symlinked_folder(home, tmp_path):
     shutil.copytree(TEMPLATE, starter / "template")
     shutil.copy2(INSTALL, starter / "install.sh")
     nested = starter / "template" / ".claude" / "hooks" / "example.sh"
-    nested.parent.mkdir(parents=True)
+    nested.parent.mkdir(parents=True, exist_ok=True)
     nested.write_text("#!/bin/sh\n")
     repo = tmp_path / "nested-repo"
     (repo / ".git").mkdir(parents=True)

@@ -232,7 +232,7 @@ for rel in "${files[@]}"; do
 done
 
 # ---------------------------------------------------------------------------
-# 6. Make the hooks executable. cp keeps the template's mode bits, but a copy
+# 7. Make the hooks executable. cp keeps the template's mode bits, but a copy
 #    of the starter that lost them (a zip download, say) would install hooks
 #    Claude Code can't run, so set them explicitly, on skipped files too.
 # ---------------------------------------------------------------------------
