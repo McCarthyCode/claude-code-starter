@@ -3,7 +3,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/ci.yml?branch=main&label=CI)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/ci.yml)
 [![Release status](https://img.shields.io/github/actions/workflow/status/McCarthyCode/claude-code-starter/release.yml?branch=main&label=release%20status)](https://github.com/McCarthyCode/claude-code-starter/actions/workflows/release.yml)
 [![Latest release](https://img.shields.io/github/v/release/McCarthyCode/claude-code-starter?sort=semver&label=latest%20release)](https://github.com/McCarthyCode/claude-code-starter/releases/latest)
-[![License](https://img.shields.io/github/license/McCarthyCode/claude-code-starter)](LICENSE)
+[![License](https://img.shields.io/github/license/McCarthyCode/claude-code-starter)](LICENSE.txt)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
 
 > **Status: work in progress.** The pieces below are landing one release at a
@@ -66,4 +66,4 @@ See [CLAUDE.md](CLAUDE.md) for how this repo is worked on, and
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE.txt)
