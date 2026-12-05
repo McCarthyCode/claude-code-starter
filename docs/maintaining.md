@@ -10,15 +10,19 @@ Every PR to `main` runs these workflows:
 | --- | --- | --- | --- |
 | `release-label.yml` | **Exactly one release label** | yes | The PR has exactly one of `release:none`, `release:patch`, `release:minor`, `release:major`. |
 | `runbook.yml` | **Runbook for this PR** | yes | The PR adds or changes `docs/runbooks/NNN.md`, where NNN is its own number zero-padded to 3 digits (PR 7 → `docs/runbooks/007.md`). |
-| `ci.yml` | Tests (ubuntu-latest / macos-latest, Python 3.11 / 3.15) | no | `python -m pytest` on both operating systems at both ends of the supported Python range, including an end-to-end run of `install.sh` into a throwaway git repo. |
-| `ci.yml` | Lint shell scripts | no | `shellcheck` on every tracked `*.sh` file and every tracked file with a `sh` or `bash` shebang. |
-| `ci.yml` | Lint workflows | no | `actionlint` on `.github/workflows/`, at a pinned, checksum-verified version. |
+| `ci.yml` | Tests (ubuntu-latest / macos-latest, Python 3.11 / 3.15) | yes (all 4) | `python -m pytest` on both operating systems at both ends of the supported Python range, including an end-to-end run of `install.sh` into a throwaway git repo. |
+| `ci.yml` | Lint shell scripts | yes | `shellcheck` on every tracked `*.sh` file and every tracked file with a `sh` or `bash` shebang. |
+| `ci.yml` | Lint workflows | yes | `actionlint` on `.github/workflows/`, at a pinned, checksum-verified version. |
 
-The branch ruleset on `main` requires only the two checks marked "yes", by job
-name. The `ci.yml` checks are advisory: a red one should still be fixed before
-merging, but it doesn't block the merge button. If you rename either required
-job, update the ruleset in the same change, or every PR blocks waiting for a
-check that never reports.
+The branch ruleset on `main` requires all 8 checks above, matched by job name:
+the label and runbook checks, both lints, and the 4 Tests jobs. It also
+requires the branch to be up to date with `main`, a linear history, and every
+review conversation resolved. Nobody can bypass it, the owner included.
+
+Renaming any of these jobs, or changing the `ci.yml` test matrix (which
+renames the Tests jobs), needs a matching ruleset change by the repo owner in
+step with the PR. Otherwise every PR blocks waiting for a check that never
+reports.
 
 Every workflow starts from `permissions: {}` and grants each job only what it
 needs. Third-party actions are pinned by commit SHA.

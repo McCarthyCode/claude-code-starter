@@ -56,8 +56,11 @@ here, put them in `CLAUDE.local.md`, which is gitignored.
 - **A runbook** at `docs/runbooks/NNN.md`, where NNN is the PR number
   zero-padded to 3 digits (PR 7 → `007.md`): what changed, how to verify it,
   and how to roll it back. Docs-only PRs need one too.
-- "Exactly one release label" and "Runbook for this PR" are the only required
-  checks. Keep the `ci.yml` checks green anyway.
+- **All 8 checks are required** on `main`: "Exactly one release label",
+  "Runbook for this PR", "Lint shell scripts", "Lint workflows" and the 4
+  "Tests (<os>, Python <version>)" jobs. The ruleset also requires a branch
+  that's up to date with `main`, linear history and resolved conversations,
+  with no bypass. See `docs/maintaining.md` ("CI").
 - **Agents never merge.** Open the PR, push fixes, and stop; a maintainer
   merges.
 - **No infrastructure details** in code, docs, commits or PR text: no host or
@@ -70,5 +73,6 @@ here, put them in `CLAUDE.local.md`, which is gitignored.
 - Start every workflow from `permissions: {}` and give each job the least it
   needs.
 - Pin third-party actions by commit SHA, with the version in a comment.
-- Don't rename the "Exactly one release label" or "Runbook for this PR" jobs
-  without updating the branch ruleset in the same change.
+- The ruleset matches required checks by job name. Don't rename a job or
+  change the `ci.yml` test matrix without a matching ruleset change by the
+  repo owner; flag it in the PR.
