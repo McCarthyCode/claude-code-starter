@@ -25,7 +25,9 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 
 ## Requirements
 
-- [Claude Code](https://claude.com/claude-code).
+- [Claude Code](https://claude.com/claude-code) v2.1.295 or newer. Older
+  versions run the hooks, but a hook that crashes, times out or can't start
+  lets the call through instead of blocking it.
 - `python3` 3.11 or newer, for the hooks. They use the standard library only,
   so there's nothing to `pip install`.
 - `git` and `bash`.
@@ -87,10 +89,12 @@ it before every Bash, Read, Grep, Edit, Write and NotebookEdit call, and it
 denies the call, telling the agent which rule blocked it and why, when the
 call would:
 
-- run `rm -r` on anything outside the repo, or on the repo root, `~` or `/`;
+- run `rm -r` on anything outside the repo (temporary folders excepted), or
+  on the repo root, `~` or `/`;
 - force-push, or push straight to the default branch (detected from the
   remote, not assumed to be `main`);
-- merge a pull request, with `gh pr merge` or through the GitHub API;
+- merge a pull request or branch, with `gh pr merge`, a gh alias or the
+  GitHub API;
 - read `.env` files (but not `.env.example`), private keys, or credentials
   files, with the Read tool or a shell command such as `cat`, `source` or `cp`;
 - pipe a download into a shell (`curl ... | sh`, `sh -c "$(curl ...)"`,
@@ -102,8 +106,8 @@ call would:
 
 Bash commands are split the way a shell would split them, so the checks also
 see commands joined with newlines, `&&`, `||`, `;` or `|`, inside `$( )`,
-backticks, `bash -c`, `eval` and heredocs, and behind `sudo`, `env` or quoting
-tricks.
+backticks, `bash -c`, `eval` and heredocs, behind `sudo`, `env` or quoting
+tricks, through brace expansion, and through git and gh aliases.
 
 **Tuning.** The rules live in `.claude/guardrails.json` in your repo: turn one
 off with `"enabled": false`, add secret-file patterns or extra protected

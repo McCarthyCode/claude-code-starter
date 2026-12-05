@@ -49,7 +49,10 @@ explicit:
   unexpected error in the hook: it writes the error to stderr and exits 2,
   which blocks the call.
 - The hook registration sets `"onFailure": "block"`, so a timeout or a hook
-  that can't start (no `python3` on `PATH`, for example) also blocks.
+  that can't start (no `python3` on `PATH`, for example) also blocks. This
+  needs Claude Code v2.1.295 or newer. On older versions those failures are
+  non-blocking, so the call goes through unchecked; everything above still
+  fails closed.
 
 The agent can't fix a broken `guardrails.json` itself, because the file is
 protected (see `protected-paths` below); you do.
@@ -86,14 +89,14 @@ closed.
 
 | `check` | What it blocks | Fields |
 | --- | --- | --- |
-| `rm_outside_repo` | `rm -r` (any spelling of `-r`/`-R`/`--recursive`) whose target is outside the project, is the project root, or is a glob that matches everything in the root (`rm -rf *`). Also denied: targets the hook can't resolve (an unknown `$VAR`, `$(...)`) and targets from `xargs`. | none |
-| `git_force_push` | `git push` with `-f`, `--force`, `--force-with-lease`, `--mirror`, or a `+refspec`. | none |
-| `git_push_default_branch` | `git push` that updates the default branch: an explicit refspec (`main`, `HEAD:main`, `x:refs/heads/main`, `--delete main`), `--all`, or a plain `git push` while on it. The default branch is read from `refs/remotes/<remote>/HEAD`. | `protected_branches`: more branch names to protect. `fallback_default_branches`: used when the remote's HEAD isn't known (default `["main", "master"]`). |
-| `pr_merge` | `gh pr merge`, and `gh api`/`curl`/`wget` calls whose arguments match `pattern`, unless the method is explicitly `GET`. | `pattern`: a regex, by default the REST merge endpoint and the GraphQL merge mutations. |
-| `secret_files` | The Read tool, or a Grep path, on a secret file; a shell command with a secret file as an argument (including `--opt=file` and `rev:file` forms, and globs, which are expanded); a `<` redirect from one. | `patterns`, `allow`, `safe_commands` (below). |
-| `pipe_to_shell` | A downloader piped into an interpreter later in the same pipeline, and an interpreter, `eval` or `source` given a `$( )`, backtick or `<( )` substitution that runs a downloader. | `downloaders`: command names. `interpreters`: command-name globs (`python*`). |
-| `destructive_sql` | When a pipeline mentions one of `clients` (as the command, or as an argument, as in `docker exec db psql`), any argument, heredoc or here-string in it that matches `pattern`. | `clients`, `pattern`, `ignore_case`. |
-| `protected_paths` | Edit, Write and NotebookEdit on a protected path, and shell writes to one: `>`/`>>` redirects, `tee`, `cp`/`mv`/`install`/`ln`/`rsync` destinations, `sed -i`, `truncate`, `dd of=`, and `rm` of any kind. | `patterns` (below). |
+| `rm_outside_repo` | `rm -r` (any spelling of `-r`/`-R`/`--recursive`) whose target is outside the project, is the project root or a folder holding it, is your home folder or one holding it, or is a glob that matches everything in the root (`rm -rf *`). Also denied: targets the hook can't resolve (an unknown `$VAR`, `$(...)`) and targets from `xargs`. Paths strictly inside an `allow_outside` folder are allowed, but never the folder itself or everything in it (`rm -rf /tmp/*`). | `allow_outside`: folders the agent may delete inside, by default the temporary folders (`/tmp`, `/private/tmp`, `/var/tmp`, `$TMPDIR`). Set it to `[]` to keep `rm -r` inside the project only. |
+| `git_force_push` | `git push` with `-f`, `--force`, `--force-with-lease`, `--mirror`, or a `+refspec`. Also git config that changes what push or an alias does: `git -c` or `--config-env` with `alias.*`, `push.*`, `remote.*.push`/`pushurl`/`url`, `branch.*.remote`/`merge`; the same keys through `git config`; `GIT_CONFIG_*` variables on a push or an alias; and a git subcommand the hook can't resolve. | none |
+| `git_push_default_branch` | `git push` that updates the default branch: an explicit refspec (`main`, `HEAD:main`, `x:refs/heads/main`, `--delete main`), `--all`, or a plain `git push` while on it. Earlier `git switch`, `checkout` and two-argument `rebase` in the same command are followed, so `git switch main && git push` is caught. A destination the hook can't resolve (`HEAD:$DEST`, a detached HEAD, or a switch to a branch it can't name) is denied too. The default branch is read from `refs/remotes/<remote>/HEAD`. | `protected_branches`: more branch names to protect. `fallback_default_branches`: used when the remote's HEAD isn't known (default `["main", "master"]`). |
+| `pr_merge` | `gh pr merge`, `gh alias set`/`import` of an alias that merges, existing gh aliases that expand to a merge, and `gh api`/`curl`/`wget` calls whose arguments, or `@file`/`--input` payloads, match `pattern`, unless the last method given is `GET`. A payload file the hook can't read is denied. | `pattern`: a regex, by default the REST PR merge and branch merge (`/merges`) endpoints and the GraphQL merge mutations. |
+| `secret_files` | The Read tool on a secret file, or a symlink to one; Grep with a secret `path`, or a `path` or `glob` aimed at secret files (`.env`, `*.env*`, `*.{env,pem}`, but not a catch-all like `*`); a shell command with a secret file as an argument (including `--opt=file`, `rev:file` and `@file` forms, brace expansions, and globs, which are expanded); a `<` redirect from one. | `patterns`, `allow`, `safe_commands` (below). |
+| `pipe_to_shell` | A downloader piped into an interpreter, `source` or `.` later in the same pipeline, and an interpreter, `eval` or `source` given a `$( )`, backtick or `<( )` substitution that runs a downloader. | `downloaders`: command names. `interpreters`: command-name globs (`python*`). |
+| `destructive_sql` | When a pipeline mentions one of `clients` (as the command, or as an argument, as in `docker exec db psql`), any argument, heredoc or here-string in it that matches `pattern` once SQL comments and string literals are removed (so `-- WHERE` doesn't count, and `'drop table'` in a string doesn't match). | `clients`, `pattern`, `ignore_case`. |
+| `protected_paths` | Edit, Write and NotebookEdit on a protected path, and shell writes to one: `>`/`>>` redirects, `tee`, `cp`/`mv`/`install`/`ln`/`rsync` destinations, `sed -i`, `perl -i`, `truncate`, `dd of=`, `curl -o`, `wget -O`, and any `--output=<file>` (as `git diff` takes). `rm`, `mv` sources, `touch`, `chmod`/`chown`, and `git rm`/`mv`/`checkout`/`restore` are denied on a protected path or a folder holding one (`rm -rf .claude`), and `git checkout <commit> -- .` or `git restore --source=<commit> .` on the whole tree, which would bring back old guardrails. | `patterns` (below). |
 | `command_regex` | Any command, after unwrapping `sudo`/`env`/`command` and the like, whose normalized text (`name arg1 arg2 ...`) matches `pattern`. Use it for your own rules. | `pattern`, `ignore_case`. |
 
 ### Path patterns
@@ -159,8 +162,16 @@ on its own:
 - prefixes: `VAR=value`, `env`, `sudo`, `doas`, `command`, `exec`, `nohup`,
   `nice`, `timeout`, `xargs` and others;
 - quoting: `r''m`, `"rm"`, `\rm`, `$'\x72m'`, `/bin/rm`;
+- brace expansion (`rm -rf {/,x}` is `rm -rf / x`) and word splitting of
+  unquoted expansions (`x="rm -rf /"; $x`);
 - variables set earlier in the same command (`x=/; rm -rf $x`), `~`, `$HOME`,
-  and `cd` (so `cd / && rm -rf tmp` is caught).
+  `$(echo ...)` substitutions, and `cd` (so `cd / && rm -rf tmp` is caught);
+- git and gh aliases, both those defined in the command and those already in
+  your config.
+
+A command name the hook can't resolve (`$CMD -rf /`) is denied. A path whose
+last part is literal, such as `"$(git rev-parse --show-toplevel)/scripts/x.sh"`,
+is fine.
 
 ## Limits
 
@@ -168,7 +179,10 @@ This is a guardrail, not a sandbox. Known gaps include:
 
 - A script written to a file and then run (`echo 'rm -rf /' > x.sh; sh x.sh`).
 - Encoded or computed commands (`echo cm0gLXJmIC8= | base64 -d | sh`).
-- Aliases and shell functions defined outside the command.
+- Shell aliases and functions defined outside the command.
+- History rewrites that change the working tree wholesale, such as
+  `git reset --hard <old commit>`, which could bring back an older
+  `guardrails.json`.
 - Programs that delete or read files themselves (`find / -delete`,
   `python -c "..."`, a build tool), and recursive reads such as `grep -r` over
   a folder that holds a `.env`.

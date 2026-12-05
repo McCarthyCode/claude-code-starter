@@ -116,6 +116,7 @@ class Word:
 
     def __init__(self):
         self.parts = []
+        self.unquoted_expansion = False  # subject to word splitting
 
     def add(self, kind, text):
         if kind in ("q", "u") and self.parts and self.parts[-1][0] == kind:
@@ -135,37 +136,142 @@ class Word:
 
 class Resolved:
     """A word after expansion: its text, whether part of it couldn't be
-    resolved, and whether it has a live glob character."""
+    resolved, whether it has a live glob character, and whether its last
+    path component (the command name, if it is one) is known."""
 
-    def __init__(self, text, unknown, has_glob):
+    def __init__(self, text, unknown=False, has_glob=False, name_known=True):
         self.text = text
         self.unknown = unknown
         self.has_glob = has_glob
+        self.name_known = name_known
 
     def __repr__(self):
         return f"Resolved({self.text!r})"
 
 
-def resolve(word, variables):
+def resolve(word, variables, depth=0):
+    """Expand a word to one Resolved. Brace expansion is not applied here;
+    see resolve_all."""
     out = []
     unknown = False
     has_glob = False
+    unknown_end = 0
     for kind, text in word.parts:
         if kind == "q":
             out.append(text)
         elif kind == "u":
             out.append(text)
             has_glob = has_glob or any(c in GLOB_CHARS for c in text)
-        elif kind == "var":
-            if text in variables:
-                out.append(variables[text])
-            else:
-                out.append("${" + text + "}")
-                unknown = True
+        elif kind == "var" and text in variables:
+            out.append(variables[text])
         else:
-            out.append("$(...)")
-            unknown = True
-    return Resolved("".join(out), unknown, has_glob)
+            value = static_eval(text, variables, depth) if kind == "sub" else None
+            if value is not None:
+                out.append(value)
+            else:
+                out.append("$(...)" if kind == "sub" else "${" + text + "}")
+                unknown = True
+                unknown_end = sum(len(x) for x in out)
+    joined = "".join(out)
+    name_known = not unknown or joined.rfind("/") >= unknown_end
+    return Resolved(joined, unknown, has_glob, name_known)
+
+
+def resolve_all(word, variables):
+    """Expand a word the way the shell would, brace expansion included, so
+    {/,x} becomes two words."""
+    r = resolve(word, variables)
+    texts = [r.text]
+    if any(kind == "u" and "{" in text for kind, text in word.parts):
+        texts = expand_braces(r.text)
+    if word.unquoted_expansion and not r.unknown:
+        texts = [piece for t in texts for piece in t.split()]
+    if texts == [r.text]:
+        return [r]
+    return [Resolved(t, r.unknown, r.has_glob or any(c in GLOB_CHARS for c in t), r.name_known)
+            for t in texts]
+
+
+SEQ_RE = re.compile(r"^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(\.\.-?\d+)?$")
+MAX_BRACE_WORDS = 256
+
+
+def expand_braces(text):
+    start = 0
+    while True:
+        i = text.find("{", start)
+        if i < 0:
+            return [text]
+        depth = 0
+        commas = []
+        j = i
+        while j < len(text):
+            if text[j] == "{":
+                depth += 1
+            elif text[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif text[j] == "," and depth == 1:
+                commas.append(j)
+            j += 1
+        if j >= len(text):
+            return [text]
+        inner = text[i + 1:j]
+        prefix, suffix = text[:i], text[j + 1:]
+        if commas:
+            bounds = [i] + commas + [j]
+            alts = [text[a + 1:b] for a, b in zip(bounds, bounds[1:])]
+        elif SEQ_RE.match(inner):
+            lo, hi = inner.split("..")[:2]
+            if lo.lstrip("-").isdigit() and hi.lstrip("-").isdigit():
+                a, b = int(lo), int(hi)
+                step = 1 if b >= a else -1
+                alts = [str(n) for n in range(a, b + step, step)][:MAX_BRACE_WORDS]
+            elif not lo.lstrip("-").isdigit() and not hi.lstrip("-").isdigit():
+                a, b = ord(lo), ord(hi)
+                step = 1 if b >= a else -1
+                alts = [chr(n) for n in range(a, b + step, step)]
+            else:
+                start = i + 1
+                continue
+        else:
+            start = i + 1
+            continue
+        results = []
+        for alt in alts:
+            for t in expand_braces(prefix + alt + suffix):
+                results.append(t)
+                if len(results) >= MAX_BRACE_WORDS:
+                    return results
+        return results
+
+
+def static_eval(script, variables, depth=0):
+    """The output of a substitution that is only echo/printf of known words,
+    such as $(echo rm); otherwise None."""
+    if depth > 4:
+        return None
+    try:
+        pipelines = parse(script)
+    except ParseError:
+        return None
+    if len(pipelines) != 1 or len(pipelines[0]) != 1:
+        return None
+    cmd = pipelines[0][0]
+    if cmd.redirs or cmd.assigns or not cmd.words:
+        return None
+    words = [resolve(w, variables, depth + 1) for w in cmd.words]
+    if any(w.unknown for w in words):
+        return None
+    name, args = words[0].text, [w.text for w in words[1:]]
+    if name == "echo":
+        while args and args[0] in ("-n", "-e", "-E", "-ne", "-en"):
+            args = args[1:]
+        return " ".join(args)
+    if name == "printf" and len(args) == 1 and "%" not in args[0] and "\\" not in args[0]:
+        return args[0]
+    return None
 
 
 class Redirect:
@@ -284,8 +390,10 @@ class Lexer:
                 self.read_dquote(w)
             elif c == "`":
                 w.add("sub", self.read_backtick())
+                w.unquoted_expansion = True
             elif c == "$":
                 self.read_dollar(w, quoted=False)
+                w.unquoted_expansion = True
             elif c == "~" and self.i == start:
                 j = self.i + 1
                 while j < self.n and s[j] not in "/ \t\r\n;&|()<>":
@@ -590,7 +698,7 @@ def load_config(project):
                     raise ConfigError(f'{where}: bad "pattern": {e}') from None
         for key in ("patterns", "allow", "safe_commands", "downloaders",
                     "interpreters", "clients", "protected_branches",
-                    "fallback_default_branches"):
+                    "fallback_default_branches", "allow_outside"):
             if key in rule and not (
                 isinstance(rule[key], list)
                 and all(isinstance(x, str) for x in rule[key])
@@ -617,9 +725,16 @@ class Context:
         self.project = project
         self.cwd = cwd
         self.vars = variables
+        self.assigned = set()  # variables set by the command itself
+        self.head_moved = False  # an earlier part switched branches
+        self.head_branch = None  # and to this one, if known
 
     def child(self):
-        return Context(self.rules, self.project, self.cwd, dict(self.vars))
+        c = Context(self.rules, self.project, self.cwd, dict(self.vars))
+        c.assigned = set(self.assigned)
+        c.head_moved = self.head_moved
+        c.head_branch = self.head_branch
+        return c
 
     def active(self, check):
         return [r for r in self.rules if r["check"] == check]
@@ -663,15 +778,75 @@ def secret_match(path, rule):
     return any(hit(p) for p in rule["patterns"])
 
 
-def protected_match(path, ctx, rule):
+def is_secret(path, rule):
+    """secret_match on the path and, if it is a symlink, on its target."""
+    if secret_match(path, rule):
+        return True
+    try:
+        target = os.path.realpath(path)
+    except (OSError, ValueError):
+        return False
+    return target != path and secret_match(target, rule)
+
+
+def secret_samples(rule):
+    """Example file names for each name-only secret pattern, to test globs
+    (such as a Grep glob) against."""
+    samples = []
+    for p in rule["patterns"]:
+        if "/" in p:
+            continue
+        name = p.lower()
+        for fill in ("x", ""):
+            sample = re.sub(r"\[[^]]*\]", "x", name).replace("*", fill).replace("?", "x")
+            if sample and not any(fnmatch.fnmatchcase(sample, a.lower().rsplit("/", 1)[-1])
+                                  for a in rule.get("allow", [])):
+                samples.append(sample)
+    return samples
+
+
+ORDINARY_FILES = ("readme.md", "main.py", "index.js", "notes.txt", "makefile")
+
+
+def glob_may_match_secret(pattern, rule):
+    """Whether a glob is aimed at secret files: it matches one of them but
+    no ordinary file name. A catch-all such as "*" is left to the
+    permissions layer and the search tool's own hidden-file rules."""
+    for alt in expand_braces(pattern):
+        name = alt.replace(os.sep, "/").rstrip("/").rsplit("/", 1)[-1].lower()
+        if not name or any(fnmatch.fnmatchcase(f, name) for f in ORDINARY_FILES):
+            continue
+        if secret_match(alt, rule):
+            return True
+        if any(fnmatch.fnmatchcase(sample, name) for sample in secret_samples(rule)):
+            return True
+    return False
+
+
+def protected_match(path, ctx, rule, ancestors=False):
+    """Whether path is protected. With ancestors, also whether it is a folder
+    that holds a protected path inside the project (such as .claude/), other
+    than the project root itself."""
     rel = fold(to_posix_rel(real(path), ctx.project))
-    return any(fnmatch.fnmatchcase(rel, fold(p)) for p in rule["patterns"])
+    if any(fnmatch.fnmatchcase(rel, fold(p)) for p in rule["patterns"]):
+        return True
+    if not ancestors or rel in ("/", "/.") or rel.startswith("/.."):
+        return False
+    for p in rule["patterns"]:
+        p = fold(p)
+        if p.endswith("/*"):
+            p = p[:-2]
+        if p.startswith("/") and not any(c in GLOB_CHARS for c in p):
+            if p == rel or p.startswith(rel.rstrip("/") + "/"):
+                return True
+    return False
 
 
-def check_protected_write(path_text, ctx, how):
+def check_protected_write(path_text, ctx, how, ancestors=False):
     for rule in ctx.active("protected_paths"):
-        if protected_match(ctx.abspath(path_text), ctx, rule):
-            block(rule, f"{how} `{path_text}`, which is a protected path")
+        if protected_match(ctx.abspath(path_text), ctx, rule, ancestors):
+            what = "a protected path" if not ancestors else "a protected path, or a folder holding one"
+            block(rule, f"{how} `{path_text}`, which is {what}")
 
 
 def analyze_script(text, ctx, depth):
@@ -701,15 +876,21 @@ def command_subs(cmd):
 
 def effective(cmd, ctx, depth):
     """Unwrap sudo/env/command/xargs and friends. Returns (name, args,
-    from_stdin) or None when nothing runs."""
-    words = [resolve(w, ctx.vars) for w in cmd.words]
+    from_stdin, env_names) or None when nothing runs."""
+    words = [r for w in cmd.words for r in resolve_all(w, ctx.vars)]
+    env_names = [name for name, _ in cmd.assigns]
     from_stdin = False
     while words:
+        if not words[0].name_known:
+            raise Blocked(None, f"the command name `{words[0].text}` comes from a variable or command substitution the hook can't resolve. Spell the command out")
         name = name_of(words[0].text)
         if name == "env":
             i = 1
             while i < len(words):
                 t = words[i].text
+                m = ASSIGN_RE.match(t)
+                if m:
+                    env_names.append(m.group(1))
                 if t in ("-S", "--split-string") and i + 1 < len(words):
                     analyze_script(words[i + 1].text, ctx.child(), depth + 1)
                     i += 2
@@ -746,7 +927,7 @@ def effective(cmd, ctx, depth):
                 from_stdin = True
             words = words[i:]
             continue
-        return name, words[1:], from_stdin
+        return name, words[1:], from_stdin, env_names
     return None
 
 
@@ -759,6 +940,7 @@ def check_command(cmd, ctx, depth):
     if not cmd.words:
         for name, w in cmd.assigns:
             value = resolve(w, ctx.vars)
+            ctx.assigned.add(name)
             if value.unknown:
                 ctx.vars.pop(name, None)
             else:
@@ -768,7 +950,8 @@ def check_command(cmd, ctx, depth):
     eff = effective(cmd, ctx, depth)
     if eff is None:
         return None
-    name, args, from_stdin = eff
+    name, args, from_stdin, env_names = eff
+    check_substituted_download(name, cmd, ctx, depth)
 
     for rule in ctx.active("command_regex"):
         line = " ".join([name] + [a.text for a in args])
@@ -779,6 +962,7 @@ def check_command(cmd, ctx, depth):
         for a in args:
             m = ASSIGN_RE.match(a.text)
             if m:
+                ctx.assigned.add(m.group(1))
                 if a.unknown:
                     ctx.vars.pop(m.group(1), None)
                 else:
@@ -800,14 +984,13 @@ def check_command(cmd, ctx, depth):
     elif name == "rm":
         check_rm(args, from_stdin, ctx)
     elif name == "git":
-        check_git(args, ctx)
+        check_git(args, env_names, ctx, depth)
     elif name == "gh":
-        check_gh(args, ctx)
+        check_gh(args, ctx, depth)
 
     check_pr_merge_api(name, args, ctx)
     check_secret_args(name, args, ctx)
     check_write_args(name, args, ctx)
-    check_substituted_download(name, cmd, ctx, depth)
     return name, args
 
 
@@ -838,7 +1021,7 @@ def check_redirects(cmd, ctx, depth):
             continue
         if r.op in ("<", "<>"):
             for rule in ctx.active("secret_files"):
-                if secret_match(ctx.abspath(target.text), rule):
+                if is_secret(ctx.abspath(target.text), rule):
                     block(rule, f"reading `{target.text}` through a `<` redirect; it looks like a secret file")
         if r.op in (">", ">>", ">|", "<>", ">&"):
             check_protected_write(target.text, ctx, "writing to")
@@ -861,10 +1044,10 @@ def check_rm(args, from_stdin, ctx):
             targets.append(a)
 
     for a in targets:
-        check_protected_write(a.text, ctx, "deleting")
+        check_protected_write(a.text, ctx, "deleting", ancestors=True)
         if a.has_glob and not a.unknown:
             for match in sorted(glob.glob(ctx.abspath(a.text)))[:500]:
-                check_protected_write(match, ctx, "deleting")
+                check_protected_write(match, ctx, "deleting", ancestors=True)
 
     if not recursive:
         return
@@ -883,19 +1066,46 @@ def check_rm(args, from_stdin, ctx):
                 parts = full.split(os.sep)
                 k = next(i for i, p in enumerate(parts) if any(c in GLOB_CHARS for c in p))
                 base = real(os.sep.join(parts[:k]) or os.sep)
-                if not within(base, ctx.project):
-                    block(rule, f"`rm -r {a.text}` would delete outside the project ({ctx.project})")
-                if fold(base) == fold(ctx.project) and k == len(parts) - 1 and not parts[k].strip("*.?"):
-                    block(rule, f"`rm -r {a.text}` would delete everything in the project root")
+                everything = k == len(parts) - 1 and not parts[k].strip("*.?")
+                roots = [fold(r) for r in outside_roots(rule, ctx)]
+                if within(base, ctx.project):
+                    if fold(base) == fold(ctx.project) and everything:
+                        block(rule, f"`rm -r {a.text}` would delete everything in the project root")
+                elif not (allowed_outside(base, rule, ctx) or (fold(base) in roots and not everything)):
+                    block(rule, f"`rm -r {a.text}` would delete outside the project ({ctx.project}). If it really should go, ask the user to delete it")
                 matches = glob.glob(full)
             else:
                 matches = [full]
+            home = ctx.vars.get("HOME")
             for m in matches:
                 p = real(m)
                 if fold(p) == fold(ctx.project):
                     block(rule, f"`rm -r {a.text}` would delete the project root ({ctx.project})")
-                if not within(p, ctx.project):
-                    block(rule, f"`rm -r {a.text}` would delete `{p}`, which is outside the project ({ctx.project})")
+                if within(ctx.project, p):
+                    block(rule, f"`rm -r {a.text}` would delete `{p}`, which contains the project")
+                if home and within(os.path.realpath(home), p):
+                    block(rule, f"`rm -r {a.text}` would delete `{p}`, your home folder or a folder holding it")
+                if not within(p, ctx.project) and not allowed_outside(p, rule, ctx):
+                    block(rule, f"`rm -r {a.text}` would delete `{p}`, which is outside the project ({ctx.project}). If it really should go, ask the user to delete it")
+
+
+def outside_roots(rule, ctx):
+    roots = []
+    for entry in rule.get("allow_outside", []):
+        word = Lexer(entry).read_word()
+        r = resolve(word, ctx.vars)
+        if r.unknown or not r.text or not os.path.isabs(r.text):
+            continue
+        roots.append(os.path.realpath(r.text))
+    return roots
+
+
+def allowed_outside(path, rule, ctx):
+    """Whether path is strictly inside one of the rule's allow_outside
+    folders (temporary folders, by default). The folders themselves stay
+    protected."""
+    path = fold(path)
+    return any(within(path, root) and path != fold(root) for root in outside_roots(rule, ctx))
 
 
 def run_git(args, cwd):
@@ -924,33 +1134,125 @@ def default_branches(remote, cwd, rule):
     return branches
 
 
-def check_git(args, ctx):
+GIT_BUILTINS = {
+    "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch",
+    "bundle", "cat-file", "check-attr", "check-ignore", "checkout",
+    "cherry", "cherry-pick", "clean", "clone", "commit", "commit-tree",
+    "config", "count-objects", "describe", "diff", "diff-files",
+    "diff-index", "diff-tree", "difftool", "fetch", "for-each-ref",
+    "format-patch", "fsck", "gc", "grep", "hash-object", "help", "init",
+    "log", "ls-files", "ls-remote", "ls-tree", "maintenance", "merge",
+    "merge-base", "mergetool", "mv", "name-rev", "notes", "prune", "pull",
+    "push", "range-diff", "rebase", "reflog", "remote", "repack", "replace",
+    "reset", "restore", "rev-list", "rev-parse", "revert", "rm", "shortlog",
+    "show", "show-ref", "sparse-checkout", "stash", "status", "submodule",
+    "switch", "symbolic-ref", "tag", "update-index", "update-ref", "var",
+    "verify-commit", "verify-tag", "version", "whatchanged", "worktree",
+}
+PUSH_CONFIG_RE = re.compile(
+    r"^(alias\..+|remote\..+\.(push|pushurl|mirror|url)|remote\.pushdefault"
+    r"|push\..+|branch\..+\.(remote|merge|pushremote))$",
+    re.IGNORECASE,
+)
+GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                       "--super-prefix", "--config-env", "--exec-path"}
+
+
+def git_rules(ctx):
+    return ctx.active("git_force_push") + ctx.active("git_push_default_branch")
+
+
+def check_git(args, env_names, ctx, depth, alias_depth=0):
     cwd = ctx.cwd if ctx.cwd is not None else ctx.project
+    rules = git_rules(ctx)
     i = 0
     while i < len(args):
         t = args[i].text
-        if t == "-C" and i + 1 < len(args):
-            cwd = os.path.join(cwd, args[i + 1].text)
+        if t in GIT_OPTS_WITH_VALUE and i + 1 < len(args):
+            value = args[i + 1]
+            if t == "-C":
+                cwd = os.path.join(cwd, value.text)
+            if t in ("-c", "--config-env"):
+                key = value.text.split("=", 1)[0]
+                if value.unknown or PUSH_CONFIG_RE.match(key):
+                    for rule in rules[:1]:
+                        block(rule, f"`git {t} {value.text}` sets git config that changes what push or an alias does")
             i += 2
-        elif t in ("-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"):
-            i += 2
+        elif t.startswith("--config-env="):
+            key = t.split("=", 2)[1]
+            if PUSH_CONFIG_RE.match(key):
+                for rule in rules[:1]:
+                    block(rule, f"`git {t}` sets git config that changes what push or an alias does")
+            i += 1
         elif t.startswith("-"):
             i += 1
         else:
             break
-    if i >= len(args) or args[i].text != "push":
+    if i >= len(args):
         return
     if not os.path.isdir(cwd):
         cwd = ctx.project
+    sub = args[i].text
+    rest = args[i + 1:]
+    env_config = [n for n in env_names if n.startswith("GIT_CONFIG")]
+    env_config += [n for n in ctx.assigned if n.startswith("GIT_CONFIG")]
+
+    if args[i].unknown:
+        for rule in rules[:1]:
+            block(rule, f"`git {sub}`: the subcommand comes from a variable or substitution the hook can't resolve")
+
+    if sub not in GIT_BUILTINS:
+        if env_config:
+            for rule in rules[:1]:
+                block(rule, f"`git {sub}` with {env_config[0]} set; the hook can't tell what the command runs")
+        expansion = run_git(["config", "--get", f"alias.{sub}"], cwd) if alias_depth < 5 else None
+        if expansion:
+            if expansion.startswith("!"):
+                analyze_script(expansion[1:] + " " + " ".join(shell_quote(a.text) for a in rest),
+                               ctx.child(), depth + 1)
+                return
+            try:
+                words = split_simple(expansion)
+            except ParseError:
+                words = None
+            if words is None:
+                raise Blocked(None, f"the git alias `{sub}` could not be parsed")
+            check_git(args[:i] + [Resolved(w) for w in words] + rest, env_names, ctx, depth, alias_depth + 1)
+        return
+
+    if sub == "config":
+        reads = {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list",
+                 "--get-urlmatch", "--show-origin", "--name-only"}
+        if not any(a.text in reads for a in rest):
+            for a in rest:
+                if a.text in ("-e", "--edit", "edit") or (a.unknown and not a.text.startswith("-")) \
+                        or PUSH_CONFIG_RE.match(a.text.split("=", 1)[0]):
+                    for rule in rules[:1]:
+                        block(rule, f"`git config {a.text}` changes git config that controls push or aliases. Ask the user to change it")
+        return
+
+    if sub in ("switch", "checkout", "bisect") or (
+            sub == "rebase" and len(git_rebase_positional(rest)) > 1):
+        ctx.head_moved = True
+        ctx.head_branch = new_head_branch(sub, rest)
+
+    if sub in ("checkout", "restore", "rm", "mv"):
+        check_git_paths(sub, rest, ctx)
+        return
+
+    if sub != "push":
+        return
+    if env_config:
+        for rule in rules[:1]:
+            block(rule, f"`git push` with {env_config[0]} set; the hook can't tell what it would push")
 
     force = all_branches = delete = tags = False
     positional = []
-    rest = args[i + 1:]
     k = 0
     while k < len(rest):
         t = rest[k].text
         if t == "--":
-            positional.extend(a.text for a in rest[k + 1:])
+            positional.extend(rest[k + 1:])
             break
         if t.startswith("--"):
             opt = t.split("=", 1)[0]
@@ -971,14 +1273,14 @@ def check_git(args, ctx):
             if flags.endswith("o"):
                 k += 1
         else:
-            positional.append(t)
+            positional.append(rest[k])
         k += 1
 
-    remote = positional[0] if positional else None
+    remote = positional[0].text if positional else None
     specs = positional[1:]
 
     for rule in ctx.active("git_force_push"):
-        if force or any(s.startswith("+") for s in specs):
+        if force or any(s.text.startswith("+") for s in specs):
             block(rule, "`git push` with --force, --force-with-lease, --mirror or a +refspec rewrites remote history")
 
     rules = ctx.active("git_push_default_branch")
@@ -988,15 +1290,20 @@ def check_git(args, ctx):
 
     def current_branch():
         nonlocal current
+        if ctx.head_moved:
+            return ctx.head_branch
         if current is None:
             current = run_git(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd) or ""
-        return current
+        return current or None
 
     dsts = []
     if not specs and not tags and not all_branches:
-        dsts.append(current_branch() or None)
+        dsts.append(current_branch())
     for spec in specs:
-        s = spec.lstrip("+")
+        if spec.unknown:
+            dsts.append(None)
+            continue
+        s = spec.text.lstrip("+")
         if delete:
             dst = s
         elif ":" in s:
@@ -1005,7 +1312,7 @@ def check_git(args, ctx):
         else:
             dst = s
         if dst in ("HEAD", "@"):
-            dst = current_branch() or None
+            dst = current_branch()
         elif dst and dst.startswith("refs/heads/"):
             dst = dst[len("refs/heads/"):]
         elif dst and dst.startswith("refs/"):
@@ -1018,20 +1325,124 @@ def check_git(args, ctx):
             block(rule, "`git push --all` would push the default branch directly")
         for dst in dsts:
             if dst is None:
-                block(rule, "`git push` from a detached HEAD or an unknown branch; the hook can't tell whether it targets the default branch. Name the branch to push")
+                block(rule, "`git push` whose destination branch the hook can't determine (a detached HEAD, a branch switched earlier in the same command, or a variable). Name the branch to push explicitly, in a separate command")
             if dst in protected:
                 block(rule, f"`git push` would update `{dst}`, the default branch, directly. Push a feature branch and open a pull request")
 
 
-def check_gh(args, ctx):
-    rules = ctx.active("pr_merge")
-    if not rules:
+def git_rebase_positional(rest):
+    out = []
+    skip = False
+    for a in rest:
+        if skip:
+            skip = False
+        elif a.text in ("--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec"):
+            skip = True
+        elif not a.text.startswith("-"):
+            out.append(a)
+    return out
+
+
+def new_head_branch(sub, rest):
+    """The branch a switch, checkout or two-argument rebase moves to, if
+    the hook can tell."""
+    if sub == "rebase":
+        pos = git_rebase_positional(rest)
+        return None if pos[-1].unknown else pos[-1].text
+    if sub not in ("switch", "checkout"):
+        return None
+    words = [a.text for a in rest]
+    if any(a.unknown for a in rest) or "--detach" in words or "-d" in words or "--" in words:
+        return None
+    for i, w in enumerate(words):
+        if w in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan") and i + 1 < len(words):
+            return words[i + 1]
+    pos = [w for w in words if not w.startswith("-")]
+    return pos[0] if len(pos) == 1 else None
+
+
+def check_git_paths(sub, rest, ctx):
+    """git checkout/restore/rm/mv on protected paths, or restoring the whole
+    tree from another commit (which would bring back old guardrails)."""
+    if not ctx.active("protected_paths"):
         return
-    words = [a.text for a in args]
+    words = [a.text for a in rest]
+    treeish = False
+    paths = []
+    if "--" in words:
+        cut = words.index("--")
+        before = [a for a in rest[:cut] if not a.text.startswith("-")]
+        paths = rest[cut + 1:]
+        treeish = sub == "checkout" and bool(before)
+    else:
+        paths = [a for a in rest if not a.text.startswith("-")]
+        if sub == "checkout" and len(paths) > 1:
+            treeish = True
+            paths = paths[1:]
+    if sub == "restore":
+        treeish = any(w in ("-s", "--source") or w.startswith("--source=") or
+                      (w.startswith("-s") and len(w) > 2) for w in words)
+        skip = {i + 1 for i, w in enumerate(words) if w in ("-s", "--source")}
+        paths = [a for i, a in enumerate(rest) if i not in skip and not a.text.startswith("-")]
+    for a in paths:
+        text = a.text
+        if text.startswith(":/") or text.startswith(":(top)"):
+            text = ctx.project + "/" + text.split(")", 1)[-1].lstrip(":/")
+        if a.unknown:
+            for rule in ctx.active("protected_paths"):
+                block(rule, f"`git {sub} {a.text}`: the path uses a variable or substitution the hook can't resolve")
+        check_protected_write(text, ctx, f"`git {sub}` of", ancestors=True)
+        if treeish:
+            full = real(ctx.abspath(text))
+            if within(ctx.project, full) or (a.has_glob and any(c in GLOB_CHARS for c in text)):
+                for rule in ctx.active("protected_paths"):
+                    block(rule, f"`git {sub}` restoring `{a.text}` from another commit would overwrite protected files such as the guardrails")
+
+
+def shell_quote(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def split_simple(text):
+    """Split a git alias into words, with shell-style quoting."""
+    out = []
+    for pipeline in parse(text):
+        for cmd in pipeline:
+            out.extend(resolve(w, {}).text for w in cmd.words)
+    return out
+
+
+GH_BUILTINS = {
+    "agent-task", "alias", "api", "attestation", "auth", "browse", "cache",
+    "codespace", "completion", "config", "copilot", "extension", "gist",
+    "gpg-key", "help", "issue", "label", "org", "pr", "preview", "project",
+    "release", "repo", "ruleset", "run", "search", "secret", "ssh-key",
+    "status", "variable", "version", "workflow",
+}
+
+
+def gh_aliases(cwd):
+    try:
+        out = subprocess.run(
+            ["gh", "alias", "list"], cwd=cwd, capture_output=True, text=True,
+            timeout=GIT_TIMEOUT, check=False,
+            env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    aliases = {}
+    for line in out.stdout.splitlines():
+        name, sep, expansion = line.partition(":")
+        if sep and name.strip() and not name.startswith(" "):
+            aliases[name.strip()] = expansion.strip().strip("'\"")
+    return aliases
+
+
+def gh_positional(words, limit):
     takes_value = {"-R", "--repo", "--hostname"}
     i = 0
     seq = []
-    while i < len(words) and len(seq) < 2:
+    while i < len(words) and len(seq) < limit:
         t = words[i]
         if t in takes_value:
             i += 2
@@ -1041,8 +1452,58 @@ def check_gh(args, ctx):
             continue
         seq.append(t)
         i += 1
+    return seq
+
+
+def check_gh(args, ctx, depth, alias_depth=0):
+    rules = ctx.active("pr_merge")
+    if not rules:
+        return
+    rule = rules[0]
+    words = [a.text for a in args]
+    seq = gh_positional(words, 2)
     if seq == ["pr", "merge"]:
-        block(rules[0], "`gh pr merge` merges a pull request; merging is for a human")
+        block(rule, "`gh pr merge` merges a pull request; merging is for a human")
+    if seq[:1] == ["alias"] and seq[1:2] == ["import"]:
+        block(rule, "`gh alias import` defines aliases the hook can't inspect")
+    if seq[:1] == ["alias"] and seq[1:2] == ["set"]:
+        pos = gh_positional(words, 4)
+        expansion = pos[3] if len(pos) > 3 else ""
+        shell = any(w in ("-s", "--shell") for w in words) or expansion.startswith("!")
+        if shell:
+            analyze_script(expansion.lstrip("!"), ctx.child(), depth + 1)
+        elif expansion:
+            try:
+                parts = split_simple(expansion)
+            except ParseError:
+                raise Blocked(None, "the gh alias could not be parsed") from None
+            sub_args = [Resolved(p) for p in parts]
+            check_gh(sub_args, ctx, depth, alias_depth + 1)
+            check_pr_merge_api("gh", sub_args, ctx)
+        return
+    if seq and seq[0] not in GH_BUILTINS and alias_depth < 5:
+        cwd = ctx.cwd if ctx.cwd is not None and os.path.isdir(ctx.cwd) else ctx.project
+        expansion = gh_aliases(cwd).get(seq[0])
+        if expansion:
+            if expansion.startswith("!"):
+                analyze_script(expansion[1:], ctx.child(), depth + 1)
+                return
+            try:
+                parts = split_simple(expansion)
+            except ParseError:
+                raise Blocked(None, f"the gh alias `{seq[0]}` could not be parsed") from None
+            k = words.index(seq[0])
+            sub_args = args[:k] + [Resolved(p) for p in parts] + args[k + 1:]
+            check_gh(sub_args, ctx, depth, alias_depth + 1)
+            check_pr_merge_api("gh", sub_args, ctx)
+
+
+def read_small(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(1 << 20)
+    except OSError:
+        return None
 
 
 def check_pr_merge_api(name, args, ctx):
@@ -1051,16 +1512,34 @@ def check_pr_merge_api(name, args, ctx):
     if name == "gh" and not (args and args[0].text == "api"):
         return
     words = [a.text for a in args]
-    explicit_get = False
+    method = None
+    files = []
     for i, t in enumerate(words):
         nxt = words[i + 1] if i + 1 < len(words) else ""
-        if (t in ("-X", "--method", "--request") and nxt.upper() == "GET") or \
-                t.upper() in ("-XGET", "--METHOD=GET", "--REQUEST=GET"):
-            explicit_get = True
+        if t in ("-X", "--method", "--request"):
+            method = nxt.upper()
+        elif t.upper().startswith(("--METHOD=", "--REQUEST=")):
+            method = t.split("=", 1)[1].upper()
+        elif t.startswith("-X") and len(t) > 2:
+            method = t[2:].upper()
+        if t in ("--input", "-T", "--upload-file") and nxt:
+            files.append(nxt)
+        value = t.split("=", 1)[1] if "=" in t else t
+        if value.startswith("@") and len(value) > 1:
+            files.append(value[1:])
     for rule in ctx.active("pr_merge"):
+        if method == "GET":
+            continue
         for t in words:
-            if rule["_re"].search(t) and not explicit_get:
-                block(rule, f"`{name}` call to `{t[:120]}` would merge a pull request; merging is for a human")
+            if rule["_re"].search(t):
+                block(rule, f"`{name}` call to `{t[:120]}` would merge; merging is for a human")
+        for f in files:
+            content = read_small(ctx.abspath(f)) if f != "-" else None
+            if content is None:
+                if name == "gh" or any("api.github.com" in w or "graphql" in w for w in words):
+                    block(rule, f"`{name}` sends `{f}`, which the hook can't read to check for a merge")
+            elif rule["_re"].search(content):
+                block(rule, f"`{name}` sends `{f}`, which would merge; merging is for a human")
 
 
 def check_secret_args(name, args, ctx):
@@ -1087,6 +1566,9 @@ def check_secret_args(name, args, ctx):
                 candidates.add(t.split("=", 1)[1])
             if ":" in t:
                 candidates.add(t.rsplit(":", 1)[1])
+            for c in list(candidates):
+                if c.startswith("@"):
+                    candidates.add(c[1:])
             paths = set()
             for c in candidates:
                 if not c:
@@ -1095,27 +1577,47 @@ def check_secret_args(name, args, ctx):
                 if a.has_glob and not a.unknown:
                     paths.update(sorted(glob.glob(ctx.abspath(c)))[:500])
             for p in paths:
-                if secret_match(p, rule):
+                if is_secret(p, rule):
                     block(rule, f"`{name}` with `{t}`, which looks like a secret file. Secret files stay unread; use an example file such as .env.example, or ask the user")
 
 
 def check_write_args(name, args, ctx):
     if not ctx.active("protected_paths"):
         return
+    words = [a.text for a in args]
     pos = [a for a in args if not a.text.startswith("-")]
-    targets = []
-    if name == "tee" or name == "truncate":
+    targets = []  # written to
+    moved = []  # written, deleted or changed, so their parents count too
+    if name in ("tee", "truncate"):
         targets = pos
+    elif name in ("touch", "chmod", "chown", "chgrp", "setfacl", "chattr", "xattr", "unlink", "shred"):
+        moved = pos[1:] if name in ("chmod", "chown", "chgrp", "setfacl", "chattr") else pos
     elif name in ("cp", "mv", "install", "ln", "rsync"):
         t_opt = [args[i + 1] for i, a in enumerate(args[:-1]) if a.text in ("-t", "--target-directory")]
         targets = t_opt or pos[-1:]
-    elif name == "sed" and any(a.text.startswith("-i") or a.text.startswith("--in-place") for a in args):
-        has_e = any(a.text in ("-e", "-f", "--expression", "--file") for a in args)
+        if name == "mv" or (name == "rsync" and "--remove-source-files" in words):
+            moved = pos if t_opt else pos[:-1]
+    elif name == "sed" and any(w.startswith("-i") or w.startswith("--in-place") for w in words):
+        has_e = any(w in ("-e", "-f", "--expression", "--file") for w in words)
+        targets = pos if has_e else pos[1:]
+    elif name in ("perl", "ruby") and any(w.startswith("-") and not w.startswith("--") and "i" in w for w in words):
+        has_e = any(w.startswith("-") and not w.startswith("--") and "e" in w for w in words)
         targets = pos if has_e else pos[1:]
     elif name == "dd":
-        targets = [type(a)(a.text[3:], a.unknown, a.has_glob) for a in args if a.text.startswith("of=")]
+        targets = [Resolved(a.text[3:], a.unknown, a.has_glob) for a in args if a.text.startswith("of=")]
+    elif name == "curl":
+        targets = [args[i + 1] for i, w in enumerate(words[:-1]) if w in ("-o", "--output")]
+    elif name == "wget":
+        targets = [args[i + 1] for i, w in enumerate(words[:-1]) if w in ("-O", "--output-document")]
+        targets += [Resolved(w.split("=", 1)[1]) for w in words if w.startswith("--output-document=")]
+    # --output=<file> and --output <file>, as git diff/log and many tools take.
+    targets += [Resolved(w.split("=", 1)[1], a.unknown) for w, a in zip(words, args) if w.startswith("--output=")]
+    if name not in ("curl",):
+        targets += [args[i + 1] for i, w in enumerate(words[:-1]) if w == "--output"]
     for a in targets:
         check_protected_write(a.text, ctx, f"`{name}` writing to")
+    for a in moved:
+        check_protected_write(a.text, ctx, f"`{name}` changing", ancestors=True)
 
 
 def runs_downloader(text, ctx, depth, rule):
@@ -1156,13 +1658,47 @@ def check_substituted_download(name, cmd, ctx, depth):
                 block(rule, f"`{name}` would run code downloaded by a command substitution. Download the script to a file, read it, then run it")
 
 
+def sql_code(text):
+    """SQL with comments and string literals removed, so a WHERE inside a
+    comment doesn't count and a keyword inside a string doesn't match."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("--", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+        elif text[i] == "'":
+            j = i + 1
+            while j < n:
+                if text[j] == "'" and text.startswith("''", j):
+                    j += 2
+                elif text[j] == "'":
+                    break
+                else:
+                    j += 1
+            i = j + 1
+            out.append("''")
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
 def check_pipeline(pipeline, effs, ctx, depth):
     names = [e[0] if e else None for e in effs]
     for rule in ctx.active("pipe_to_shell"):
         downloaders = set(rule.get("downloaders", []))
+
+        def runs_stdin(m):
+            return m and (is_interpreter(m, rule) or m in ("source", "."))
+
         for i, n in enumerate(names):
-            if n in downloaders and any(m and is_interpreter(m, rule) for m in names[i + 1:]):
-                block(rule, f"`{n} ... | {next(m for m in names[i + 1:] if m and is_interpreter(m, rule))}` runs downloaded code without review. Download it to a file, read it, then run it")
+            if n in downloaders and any(runs_stdin(m) for m in names[i + 1:]):
+                block(rule, f"`{n} ... | {next(m for m in names[i + 1:] if runs_stdin(m))}` runs downloaded code without review. Download it to a file, read it, then run it")
 
     # echo "rm -rf /" | bash: check the text a shell reads from the pipe.
     for j, n in enumerate(names):
@@ -1193,7 +1729,7 @@ def check_pipeline(pipeline, effs, ctx, depth):
                 elif r.op == "<<<":
                     texts.append(resolve(r.target, ctx.vars).text)
         for t in texts:
-            m = rule["_re"].search(t)
+            m = rule["_re"].search(sql_code(t))
             if m:
                 block(rule, f"destructive SQL (`{m.group(0).strip()}`) sent to a database client. Run it yourself if you mean it")
 
@@ -1214,12 +1750,22 @@ def check_tool(tool, tool_input, ctx):
         key = "file_path" if tool == "Read" else "path"
         path = tool_input.get(key)
         if path is None and tool == "Grep":
-            return
+            path = "."
         if not isinstance(path, str):
             raise Blocked(None, f"the {tool} call has no {key}")
+        hint = "Secret files stay unread; use an example file such as .env.example, or ask the user"
         for rule in ctx.active("secret_files"):
-            if secret_match(ctx.abspath(path), rule):
-                block(rule, f"{tool} of `{path}`, which looks like a secret file. Secret files stay unread; use an example file such as .env.example, or ask the user")
+            full = ctx.abspath(path)
+            if is_secret(full, rule):
+                block(rule, f"{tool} of `{path}`, which looks like a secret file. {hint}")
+            if tool == "Grep":
+                if any(c in GLOB_CHARS for c in path):
+                    if glob_may_match_secret(path, rule) or any(
+                            is_secret(m, rule) for m in glob.glob(full)[:500]):
+                        block(rule, f"Grep over `{path}`, which can match a secret file. {hint}")
+                pattern = tool_input.get("glob")
+                if isinstance(pattern, str) and glob_may_match_secret(pattern, rule):
+                    block(rule, f"Grep with glob `{pattern}`, which can match a secret file. {hint}")
         return
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         key = "notebook_path" if tool == "NotebookEdit" else "file_path"

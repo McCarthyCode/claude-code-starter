@@ -4,12 +4,13 @@
     {
       "id": "rm-outside-repo",
       "check": "rm_outside_repo",
-      "description": "Recursive rm may only delete paths inside the project, never the project root itself, your home folder or /."
+      "description": "Recursive rm may only delete paths inside the project or inside a temporary folder, never the project root, a folder holding it, your home folder or /.",
+      "allow_outside": ["/tmp", "/private/tmp", "/var/tmp", "$TMPDIR"]
     },
     {
       "id": "git-force-push",
       "check": "git_force_push",
-      "description": "No force-pushing: --force, --force-with-lease, --mirror and +refspecs rewrite history others may depend on."
+      "description": "No force-pushing (--force, --force-with-lease, --mirror, +refspecs), and no git config or aliases that change what push does."
     },
     {
       "id": "git-push-default-branch",
@@ -21,8 +22,8 @@
     {
       "id": "pr-merge",
       "check": "pr_merge",
-      "description": "The agent never merges pull requests, with gh pr merge or through the API; a human merges.",
-      "pattern": "pulls/[^/\\s]+/merge\\b|mergePullRequest|enablePullRequestAutoMerge"
+      "description": "The agent never merges pull requests or branches, with gh pr merge, a gh alias or the API; a human merges.",
+      "pattern": "pulls/[^/\\s]+/merge\\b|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|mergeBranch"
     },
     {
       "id": "secret-files",
