@@ -1,6 +1,7 @@
 # Checks every PR to main. See docs/maintaining.md ("CI") for what each job
-# covers. These checks are advisory: the branch ruleset requires only the
-# release label and runbook checks.
+# covers. The branch ruleset on main requires every job here, by name, so
+# renaming a job or changing the matrix needs a matching ruleset change by
+# the repo owner.
 # Read-only: no job writes to the repo, comments, merges or uses a secret.
 name: CI
 

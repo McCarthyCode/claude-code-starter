@@ -5,6 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/McCarthyCode/claude-code-starter?sort=semver&label=latest%20release)](https://github.com/McCarthyCode/claude-code-starter/releases/latest)
 [![License](https://img.shields.io/github/license/McCarthyCode/claude-code-starter)](LICENSE.txt)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
+[![Python](https://img.shields.io/badge/python-3.11%2B-blue)](#requirements)
 
 > **Status: work in progress.** The pieces below are landing one release at a
 > time. Until the quickstart is finished, treat this repo as a preview.
@@ -21,6 +22,15 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 - **Slash commands and skills** for opening a PR, writing its runbook and
   reviewing a change.
 - **A `CLAUDE.md` template** that tells the agent how your project works.
+
+## Requirements
+
+- [Claude Code](https://claude.com/claude-code) v2.1.295 or newer. Older
+  versions run the hooks, but a hook that crashes, times out or can't start
+  lets the call through instead of blocking it.
+- `python3` 3.11 or newer, for the hooks. They use the standard library only,
+  so there's nothing to `pip install`.
+- `git` and `bash`.
 
 ## Install
 
@@ -62,6 +72,7 @@ into this repository:
    and how it differs from the starter's version, then ask me whether to
    re-run with --force. Only pass --force if I say yes.
 5. Show me what changed with `git status`, then delete the temporary clone.
+   If a guardrail blocks deleting it, tell me its path and I'll delete it.
    Don't commit or push anything; I'll review and commit myself.
 6. Finally, read the CLAUDE.md that was installed and offer to fill in its
    TODO sections from what you can learn about this repo. Ask before editing it.
@@ -70,6 +81,51 @@ into this repository:
 To undo an install before you commit: `install.sh` prints every file it
 copied. Delete the ones you don't want, and use `git restore <file>` to bring
 back a tracked file that `--force` replaced.
+
+## Guardrails
+
+`template/.claude/hooks/guardrails.py` is a `PreToolUse` hook. Claude Code runs
+it before every Bash, Read, Grep, Edit, Write and NotebookEdit call, and it
+denies the call, telling the agent which rule blocked it and why, when the
+call would:
+
+- run `rm -r` on anything outside the repo (temporary folders excepted), or
+  on the repo root, `~` or `/`;
+- force-push, or push straight to the default branch (detected from the
+  remote, not assumed to be `main`);
+- merge a pull request or branch, with `gh pr merge`, a gh alias or the
+  GitHub API;
+- read `.env` files (but not `.env.example`), private keys, or credentials
+  files, with the Read tool or a shell command such as `cat`, `source` or `cp`;
+- pipe a download into a shell (`curl ... | sh`, `sh -c "$(curl ...)"`,
+  `bash <(wget ...)`);
+- send `DROP DATABASE`, `DROP TABLE`, `TRUNCATE` or a `DELETE` with no `WHERE`
+  to `psql`, `mysql` or `sqlite3`;
+- write inside `.git/`, or change the guardrails and Claude Code settings
+  themselves.
+
+Bash commands are split the way a shell would split them, so the checks also
+see commands joined with newlines, `&&`, `||`, `;` or `|`, inside `$( )`,
+backticks, `bash -c`, `eval` and heredocs, behind `sudo`, `env` or quoting
+tricks, through brace expansion, and through git and gh aliases.
+
+**Tuning.** The rules live in `.claude/guardrails.json` in your repo: turn one
+off with `"enabled": false`, add secret-file patterns or extra protected
+branches, or add your own `command_regex` rules. See
+[docs/guardrails.md](docs/guardrails.md) for the format. The agent can't edit
+that file itself; you do.
+
+**It fails closed.** If `guardrails.json` is missing or malformed, if a command
+can't be parsed, or if the hook itself breaks, the call is denied with a
+message saying why.
+
+**Limits.** Hooks are a guardrail, not a sandbox. They stop an agent from
+making a costly mistake; they won't stop a determined user, and a shell trick
+the parser doesn't model (a script written to disk and then run, an encoded
+payload, an alias) can get past them. That's why the starter layers them:
+`permissions.deny` rules in `.claude/settings.json` block the most sensitive
+reads before the hook even runs, and the hook catches what those rules can't
+express. Keep reviewing what the agent does.
 
 ## Supported platforms
 
@@ -88,14 +144,22 @@ back a tracked file that `--force` replaced.
 template/            what install.sh copies into your repo
   CLAUDE.md          instructions for the agent, filled in for your project
   .claude/           settings, hooks, commands and skills
+    settings.json    permission rules and hook registrations
+    guardrails.json  the guardrail rules, yours to tune
+    hooks/           guardrails.py
 install.sh           ./install.sh [--force] /path/to/repo
 tests/               pytest suite, including an end-to-end install test
 docs/                guides for using and maintaining the starter
 .github/workflows/   CI and release automation
 ```
 
-Planned, and not here yet: the guardrail hooks, the bot identity setup guide,
-the slash commands and skills, and the walkthrough.
+Planned, and not here yet: the bot identity setup guide, the slash commands
+and skills, and the walkthrough.
+
+## Security
+
+To report a vulnerability, such as a way past a guardrail, see
+[SECURITY.md](SECURITY.md). Please don't open a public issue.
 
 ## Contributing
 

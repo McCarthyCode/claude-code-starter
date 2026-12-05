@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "rm-outside-repo",
+      "check": "rm_outside_repo",
+      "description": "Recursive rm may only delete paths inside the project or inside a temporary folder, never the project root, a folder holding it, your home folder or /.",
+      "allow_outside": ["/tmp", "/private/tmp", "/var/tmp", "$TMPDIR"]
+    },
+    {
+      "id": "git-force-push",
+      "check": "git_force_push",
+      "description": "No force-pushing (--force, --force-with-lease, --mirror, +refspecs), and no git config or aliases that change what push does."
+    },
+    {
+      "id": "git-push-default-branch",
+      "check": "git_push_default_branch",
+      "description": "No direct pushes to the default branch; changes reach it through pull requests.",
+      "protected_branches": [],
+      "fallback_default_branches": ["main", "master"]
+    },
+    {
+      "id": "pr-merge",
+      "check": "pr_merge",
+      "description": "The agent never merges pull requests or branches, with gh pr merge, a gh alias or the API; a human merges.",
+      "pattern": "pulls/[^/\\s]+/merge\\b|/merges\\b|mergePullRequest|enablePullRequestAutoMerge|mergeBranch"
+    },
+    {
+      "id": "secret-files",
+      "check": "secret_files",
+      "description": "Secret files (.env, private keys, credentials) are never read, by the Read tool or by shell commands.",
+      "patterns": [
+        ".env",
+        ".env.*",
+        ".envrc",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.pfx",
+        "id_rsa*",
+        "id_dsa*",
+        "id_ecdsa*",
+        "id_ed25519*",
+        "credentials",
+        "credentials.json",
+        ".netrc",
+        ".pgpass",
+        ".git-credentials",
+        "*/.aws/credentials",
+        "*/.ssh/*"
+      ],
+      "allow": [
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.dist",
+        "*.pub",
+        "*/.ssh/known_hosts",
+        "*/.ssh/config"
+      ],
+      "safe_commands": [
+        "ls",
+        "stat",
+        "test",
+        "[",
+        "[[",
+        "touch",
+        "rm",
+        "mkdir",
+        "chmod",
+        "echo",
+        "printf",
+        "git add",
+        "git rm",
+        "git mv",
+        "git status",
+        "git check-ignore",
+        "git ls-files"
+      ]
+    },
+    {
+      "id": "pipe-to-shell",
+      "check": "pipe_to_shell",
+      "description": "Downloaded code is never piped or substituted straight into a shell or interpreter (curl | sh, sh -c \"$(curl ...)\", bash <(curl ...)).",
+      "downloaders": ["curl", "wget", "fetch", "http", "https", "xh", "aria2c"],
+      "interpreters": ["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "python*", "perl", "ruby", "node", "php", "pwsh"]
+    },
+    {
+      "id": "destructive-sql",
+      "check": "destructive_sql",
+      "description": "No DROP DATABASE, DROP SCHEMA, DROP TABLE, TRUNCATE, or DELETE without WHERE sent to a database client.",
+      "clients": ["psql", "mysql", "mariadb", "sqlite3", "sqlite", "duckdb", "clickhouse-client"],
+      "pattern": "\\b(DROP\\s+(DATABASE|SCHEMA|TABLE)|TRUNCATE)\\b|\\bDELETE\\s+FROM\\b(?![^;]*\\bWHERE\\b)",
+      "ignore_case": true
+    },
+    {
+      "id": "protected-paths",
+      "check": "protected_paths",
+      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails or settings; a human edits those.",
+      "patterns": [
+        "*/.git",
+        "*/.git/*",
+        "/.claude/guardrails.json",
+        "/.claude/hooks/*",
+        "/.claude/settings.json",
+        "/.claude/settings.local.json"
+      ]
+    },
+    {
+      "id": "example-no-npm-publish",
+      "check": "command_regex",
+      "enabled": false,
+      "description": "Example of a custom rule: block npm publish. Set enabled to true to use it.",
+      "pattern": "^npm publish\\b"
+    }
+  ]
+}
