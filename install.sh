@@ -14,8 +14,10 @@
 #
 #   It touches nothing else: no git commands, no network access, and no files
 #   in the target that aren't in template/. It writes only inside the target
-#   folder, with one exception: if a folder inside the target (such as
-#   .claude/) is itself a symlink, files are written where that symlink points.
+#   folder. The target itself may be a symlink (it's resolved first), but a
+#   symlink inside it on the way to any file it would write, such as a
+#   symlinked .claude/ folder or CLAUDE.md, makes it refuse the whole install;
+#   see section 4.
 #
 # Your existing files are safe
 #   - A file that's already identical to the template is skipped, so running
@@ -25,13 +27,15 @@
 #     copying anything, so a refused install never leaves a half-finished one.
 #   - --force replaces conflicting files with the template's version. Commit
 #     or back up your own versions first if you want to keep them.
+#   - --force never overrides the symlink check: a symlink in the way is
+#     always refused, and nothing is copied.
 #   (Merging into an existing .claude/settings.json comes in a later release;
 #   for now --force replaces it.)
 #
 # Exit codes
 #   0  installed (or already up to date)
-#   1  refused or failed: bad target, conflicts without --force, a directory
-#      where the template has a file, a broken copy of the starter (template/
+#   1  refused or failed: bad target, a symlink in the way, conflicts without
+#      --force, a directory where the template has a file, a broken copy of the starter (template/
 #      missing or empty), or a failed copy (set -e then exits with the failing
 #      command's own status, usually 1)
 #   2  bad command-line arguments
@@ -117,12 +121,66 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 4. First pass: check every destination before copying anything, so a
+# 4. Refuse symlinks in the way, before checking or copying anything else.
+#    For every file the template would write, walk its path inside the target
+#    one component at a time ("$target/.claude", then
+#    "$target/.claude/settings.json") and stop at the first one that doesn't
+#    exist yet. If any component that does exist is a symlink, the install is
+#    refused, whatever the symlink points at and even with --force.
+#
+#    Why refuse every symlink rather than only those that lead outside the
+#    target? It's the simplest rule that's airtight. Working out where a link
+#    really leads means resolving chains of links and ".." components portably
+#    (macOS has no realpath or readlink -f), and any mistake there would let a
+#    write escape the repo. A plain "is this a symlink?" test (-L) has nothing
+#    to get wrong. A symlink that stays inside the repo is rare in the paths
+#    the template uses, and is easy to replace with a real folder or file.
+#    The target folder itself was already resolved with pwd -P in section 2,
+#    so a target reached through a symlink still installs normally.
+# ---------------------------------------------------------------------------
+symlinks=()
+for rel in "${files[@]}"; do
+  path=$target
+  rest=$rel
+  while [ -n "$rest" ]; do
+    # Split off the first component: ".claude/settings.json" gives
+    # ".claude", leaving "settings.json".
+    part=${rest%%/*}
+    if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+    path="$path/$part"
+    if [ -L "$path" ]; then
+      # Several template files can sit under the same symlinked folder;
+      # report it once.
+      shown=${path#"$target"/}
+      seen=0
+      for s in ${symlinks[@]+"${symlinks[@]}"}; do
+        if [ "$s" = "$shown" ]; then seen=1; fi
+      done
+      if [ "$seen" -eq 0 ]; then symlinks+=("$shown"); fi
+      break
+    fi
+    if [ ! -e "$path" ]; then
+      break
+    fi
+  done
+done
+
+if [ "${#symlinks[@]}" -gt 0 ]; then
+  echo "error: these paths in $target are symlinks, and the installer won't write through them:" >&2
+  for rel in "${symlinks[@]}"; do
+    echo "  $rel -> $(readlink "$target/$rel")" >&2
+  done
+  echo "Nothing was copied, and --force doesn't override this. Replace each" >&2
+  echo "symlink with a real folder or file (or remove it), then re-run." >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Check every destination for conflicts before copying anything, so a
 #    refused install leaves the target exactly as it was.
 #    - A directory where the template has a file can't be fixed by --force.
 #    - An existing file is a conflict unless it's byte-for-byte identical
-#      (cmp -s). A symlink always counts as a conflict, even if it points at
-#      identical content, because it's replaced rather than followed.
+#      (cmp -s).
 # ---------------------------------------------------------------------------
 conflicts=()
 for rel in "${files[@]}"; do
@@ -131,10 +189,8 @@ for rel in "${files[@]}"; do
     echo "error: $dest is a directory; the template has a file there" >&2
     exit 1
   fi
-  if [ -e "$dest" ] || [ -L "$dest" ]; then
-    if [ -L "$dest" ] || ! cmp -s "$template/$rel" "$dest"; then
-      conflicts+=("$rel")
-    fi
+  if [ -e "$dest" ] && ! cmp -s "$template/$rel" "$dest"; then
+    conflicts+=("$rel")
   fi
 done
 
@@ -148,7 +204,7 @@ if [ "${#conflicts[@]}" -gt 0 ] && [ "$force" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Second pass: copy. Identical files are skipped; everything else is
+# 6. Copy. Identical files are skipped; everything else is
 #    created, or replaced when --force was given.
 # ---------------------------------------------------------------------------
 copied=0
@@ -156,14 +212,15 @@ unchanged=0
 for rel in "${files[@]}"; do
   src="$template/$rel"
   dest="$target/$rel"
-  if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$src" "$dest"; then
+  if [ -f "$dest" ] && cmp -s "$src" "$dest"; then
     unchanged=$((unchanged + 1))
     continue
   fi
   # Create any missing parent folders, such as .claude/.
   mkdir -p "$(dirname "$dest")"
-  # Delete the old file first. Copying straight onto a symlink would write
-  # through it, changing whatever file it points at, possibly outside the repo.
+  # Delete the old file first, so cp creates a new file rather than
+  # rewriting the old one in place. (Section 4 already refused symlinks, so
+  # this is belt and braces against one appearing since.)
   rm -f "$dest"
   # Plain cp keeps the template file's permissions (minus your umask), so
   # executable scripts stay executable.
