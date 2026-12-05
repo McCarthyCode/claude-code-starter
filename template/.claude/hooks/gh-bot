@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#
+# gh-bot: run gh as this repo's GitHub App bot, never as you.
+#
+# Usage (from anywhere in the repo):
+#   .claude/hooks/gh-bot pr create --title "..." --body-file body.md
+#   .claude/hooks/gh-bot issue comment 12 --body "..."
+#
+# The PreToolUse hook already gives the agent's gh writes the bot's token.
+# This wrapper doesn't depend on that hook running: it gets the token itself
+# and fails closed. If there's no .claude/bot-identity.local.json, or no
+# installation token can be minted, it refuses to run gh at all rather than
+# let gh fall back to your own login. It also refuses to merge.
+#
+# The token reaches gh through GH_TOKEN only; it is never printed.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+py=${BOT_IDENTITY_PYTHON:-python3}
+
+if [ $# -eq 0 ]; then
+  sed -n '5,7p' "${BASH_SOURCE[0]}" | sed 's/^# //' >&2
+  exit 2
+fi
+
+if ! "$py" "$here/bot_identity.py" check-gh -- "$@"; then
+  exit 1
+fi
+
+if ! token=$("$py" "$here/bot_identity.py" token); then
+  echo "gh-bot: no bot token, so gh was not run (it would have used your own login)." >&2
+  exit 1
+fi
+if [ -z "$token" ]; then
+  echo "gh-bot: the bot token is empty, so gh was not run." >&2
+  exit 1
+fi
+
+unset GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+GH_TOKEN=$token
+GH_HOST=github.com
+export GH_TOKEN GH_HOST
+exec gh "$@"

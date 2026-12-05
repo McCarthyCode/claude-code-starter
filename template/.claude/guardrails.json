@@ -96,12 +96,13 @@
     {
       "id": "protected-paths",
       "check": "protected_paths",
-      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails or settings; a human edits those.",
+      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails, settings or bot identity config; a human edits those.",
       "patterns": [
         "*/.git",
         "*/.git/*",
         "/.claude/guardrails.json",
         "/.claude/hooks/*",
+        "/.claude/bot-identity.local.json",
         "/.claude/settings.json",
         "/.claude/settings.local.json"
       ]

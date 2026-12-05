@@ -31,6 +31,8 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 - `python3` 3.11 or newer, for the hooks. They use the standard library only,
   so there's nothing to `pip install`.
 - `git` and `bash`.
+- For the [bot identity](#bot-identity) only: the `openssl` command (OpenSSL
+  or LibreSSL; macOS and Linux ship one), and `gh` if the agent opens PRs.
 
 ## Install
 
@@ -127,6 +129,30 @@ payload, an alias) can get past them. That's why the starter layers them:
 reads before the hook even runs, and the hook catches what those rules can't
 express. Keep reviewing what the agent does.
 
+## Bot identity
+
+Bring your own GitHub App, and the agent's commits, pushes, pull requests,
+comments and labels go out as the App's bot (`your-app[bot]`), never as your
+personal account. Create the App, install it on your repos, and put its IDs
+and key path in `.claude/bot-identity.local.json` (gitignored); without that
+file, nothing changes. [docs/github-app-setup.md](docs/github-app-setup.md)
+walks through it.
+
+The hooks in `.claude/hooks/bot_identity.py` work like this:
+
+- Before a Bash call that commits, the commit author is set to the bot. If
+  that can't be done, the commit goes ahead, and the check after the call
+  tells the agent to amend it before pushing.
+- Before a push or a gh write, the call gets a short-lived installation
+  token. If there's no token, or the push would use your own credentials
+  (an SSH host alias, say), the call is denied. The token never appears in
+  the command or in any output.
+- Merges are refused, here as in the guardrails.
+
+`.claude/hooks/gh-bot` runs `gh` as the bot without relying on the hook,
+and refuses to run if it can't. See the setup doc for the limits: the hook
+sees only the commands in the Bash call, not what a script runs.
+
 ## Supported platforms
 
 - **Linux** and **macOS** are supported. CI tests every change on Ubuntu and
@@ -146,15 +172,16 @@ template/            what install.sh copies into your repo
   .claude/           settings, hooks, commands and skills
     settings.json    permission rules and hook registrations
     guardrails.json  the guardrail rules, yours to tune
-    hooks/           guardrails.py
+    bot-identity.example.json  copy to bot-identity.local.json for the bot
+    hooks/           guardrails.py, bot_identity.py, gh-bot
 install.sh           ./install.sh [--force] /path/to/repo
 tests/               pytest suite, including an end-to-end install test
 docs/                guides for using and maintaining the starter
 .github/workflows/   CI and release automation
 ```
 
-Planned, and not here yet: the bot identity setup guide, the slash commands
-and skills, and the walkthrough.
+Planned, and not here yet: the slash commands and skills, and the
+walkthrough.
 
 ## How releases work
 

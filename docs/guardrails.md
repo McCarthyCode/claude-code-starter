@@ -5,8 +5,10 @@ a summary, see "Guardrails" in the [README](../README.md).
 
 ## How it runs
 
-`.claude/settings.json` registers one `PreToolUse` hook for the Bash, Read,
-Grep, Edit, Write and NotebookEdit tools:
+`.claude/settings.json` registers the guardrail hook as a `PreToolUse` hook
+for the Bash, Read, Grep, Edit, Write and NotebookEdit tools (next to the
+[bot identity](github-app-setup.md) hooks, which only change git and gh
+calls):
 
 ```json
 "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guardrails.py\""
