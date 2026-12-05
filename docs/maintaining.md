@@ -53,7 +53,8 @@ Each PR's release label decides the bump:
 - `release:none` is for this repo's own docs (README, `docs/`). Files under
   `template/` are what buyers install, so a change to them is at least a patch,
   even when they're Markdown.
-- A push to `main` with no PR behind it is a patch.
+- A commit pushed straight to `main`, with no PR behind it, counts as a patch,
+  so it always cuts a release, even alongside `release:none` PRs.
 - To cut a release by hand, run the workflow from the Actions tab and pick
   `patch`, `minor` or `major`; `auto` reads the labels as above.
 

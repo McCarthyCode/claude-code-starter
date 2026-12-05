@@ -3,7 +3,8 @@
 #
 # The version is the latest vX.Y.Z tag with one part bumped. Every PR carries one
 # of "release:none", "release:patch", "release:minor" or "release:major"
-# (release-label.yml checks this); a push with no PR behind it is a patch.
+# (release-label.yml checks this); a commit with no PR behind it (pushed
+# straight to main) counts as a patch.
 # The highest label across every PR merged since the latest tag wins, so a
 # label still counts when its own run was skipped. If every one of those PRs is
 # "release:none", no release is published; their changes go out with the next
@@ -89,17 +90,31 @@ jobs:
             else
               commits=$SHA
             fi
-            # "<number> <labels>" for each merged PR those commits belong to.
+            # "<number> <labels>" for each merged PR those commits belong to,
+            # and "direct" for a commit with no merged PR (pushed straight to
+            # main), which counts as a patch.
             merged=$(for c in $commits; do
-              gh api "repos/$GH_REPO/commits/$c/pulls" \
-                --jq '.[] | select(.merged_at != null and .base.ref == "main") | "\(.number) \([.labels[].name] | join(","))"'
+              pr=$(gh api "repos/$GH_REPO/commits/$c/pulls" \
+                --jq '.[] | select(.merged_at != null and .base.ref == "main") | "\(.number) \([.labels[].name] | join(","))"')
+              if [ -n "$pr" ]; then
+                printf '%s\n' "$pr"
+              else
+                echo direct
+              fi
             done | sort -un)
 
             # Rank each PR: none 0, patch 1, minor 2, major 3. A PR with no
-            # release label counts as a patch. -1 means no PR at all.
+            # release label, and a direct push, count as a patch. -1 means
+            # nothing at all.
             rank=-1
+            direct=""
             while read -r number labels; do
               [ -n "$number" ] || continue
+              if [ "$number" = direct ]; then
+                direct=" plus a direct push"
+                [ "$rank" -ge 1 ] || rank=1
+                continue
+              fi
               prs="$prs #$number"
               case ",$labels," in
                 *,release:major,*) r=3 ;;
@@ -124,7 +139,7 @@ jobs:
                   echo "- Every PR since then is release:none (PRs:$prs)"
                 } >> "$GITHUB_STEP_SUMMARY"
                 exit 0 ;;
-              *) bump="patch" ;;  # patch, or a push with no PR behind it
+              *) bump="patch" ;;  # patch, or a direct push
             esac
           fi
 
@@ -147,5 +162,5 @@ jobs:
             echo
             echo "- Commit: \`$SHA\`"
             echo "- Previous: ${latest:-none}"
-            echo "- Bump: $bump${prs:+ (PRs:$prs)}"
+            echo "- Bump: $bump${prs:+ (PRs:$prs)}${direct}"
           } >> "$GITHUB_STEP_SUMMARY"
