@@ -226,21 +226,22 @@ section of your `CLAUDE.md`. See [docs/commands.md](docs/commands.md).
 ## Layout
 
 ```
-template/                      what install.sh copies into your repo
-  CLAUDE.md                    instructions for the agent, filled in for your project
-  .claude/                     settings, hooks and skills
-    settings.json              permission rules and hook registrations
-    guardrails.json            the guardrail rules, yours to tune
-    bot-identity.example.json  copy to bot-identity.local.json for the bot
-    hooks/                     guardrails.py, bot_identity.py, gh-bot
-    skills/                    /pr, /runbook, /review and guardrail-blocked
-install.sh                     ./install.sh [--dry-run] [--force] /path/to/repo
-installer/                     merge.py, which merges settings.json and .gitignore
-                               for install.sh, and previous-hooks.json
-tests/                         pytest suite, including an end-to-end install test
-docs/                          the walkthrough, and guides for using and maintaining
-                               the starter
-.github/workflows/             CI and release automation
+.
+├── template/                          what install.sh copies into your repo
+│   ├── CLAUDE.md                      instructions for the agent, filled in for your project
+│   └── .claude/                       settings, hooks and skills
+│       ├── settings.json              permission rules and hook registrations
+│       ├── guardrails.json            the guardrail rules, yours to tune
+│       ├── bot-identity.example.json  copy to bot-identity.local.json for the bot
+│       ├── hooks/                     guardrails.py, bot_identity.py, gh-bot
+│       └── skills/                    /pr, /runbook, /review and guardrail-blocked
+├── install.sh                         ./install.sh [--dry-run] [--force] /path/to/repo
+├── installer/                         merge.py, which merges settings.json and .gitignore
+│                                      for install.sh, and previous-hooks.json
+├── tests/                             pytest suite, including an end-to-end install test
+├── docs/                              the walkthrough, and guides for using and maintaining
+│                                      the starter
+└── .github/workflows/                 CI and release automation
 ```
 
 ## How releases work
