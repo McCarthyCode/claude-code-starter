@@ -1601,22 +1601,45 @@ def check_secret_args(name, args, ctx):
                     block(rule, f"`{name}` with `{t}`, which looks like a secret file. Secret files stay unread; use an example file such as .env.example, or ask the user")
 
 
-# Short options of cp, mv, install, ln and rsync that take a value, and long
-# ones that take one as the next word. (-t, --target-directory and rsync's
-# --files-from are handled on their own.)
+# Short options of cp, mv, install, ln and rsync that take a value. (-t is
+# handled on its own.)
 COPY_SHORT_VALUE = {
     "cp": "S", "mv": "S", "ln": "S", "install": "gmoS",
     "rsync": "efBTM@",
 }
-COPY_LONG_VALUE = {
-    "--suffix", "--sparse", "--no-preserve", "--mode", "--owner", "--group",
-    "--strip-program",
-    # rsync
+# GNU long options of cp, mv, install and ln, which accept any unambiguous
+# prefix (--targ, --par): "=" marks one that takes a value as the next word
+# when written without "=". Options whose value is optional only take one
+# with "=", so they're listed bare.
+GNU_LONG = {
+    "cp": ["archive", "attributes-only", "backup", "copy-contents", "context",
+           "debug", "dereference", "force", "interactive", "keep-directory-symlink",
+           "link", "no-clobber", "no-dereference", "no-preserve=",
+           "no-target-directory", "one-file-system", "parents", "preserve",
+           "recursive", "reflink", "remove-destination", "sparse=",
+           "strip-trailing-slashes", "suffix=", "symbolic-link",
+           "target-directory=", "update", "verbose", "help", "version"],
+    "mv": ["backup", "context", "debug", "exchange", "force", "interactive",
+           "no-clobber", "no-copy", "no-target-directory",
+           "strip-trailing-slashes", "suffix=", "target-directory=", "update",
+           "verbose", "help", "version"],
+    "install": ["backup", "compare", "context", "debug", "directory", "group=",
+                "mode=", "no-target-directory", "owner=", "preserve-context",
+                "preserve-timestamps", "strip", "strip-program=", "suffix=",
+                "target-directory=", "verbose", "help", "version"],
+    "ln": ["backup", "directory", "force", "interactive", "logical",
+           "no-dereference", "no-target-directory", "physical", "relative",
+           "suffix=", "symbolic", "target-directory=", "verbose", "help",
+           "version"],
+}
+# rsync's long options that take a value as the next word. rsync doesn't
+# accept abbreviations.
+RSYNC_LONG_VALUE = {
     "--rsh", "--filter", "--exclude", "--include", "--exclude-from",
     "--include-from", "--temp-dir", "--partial-dir", "--compare-dest",
-    "--copy-dest", "--link-dest", "--backup-dir", "--chmod", "--chown",
-    "--usermap", "--groupmap", "--block-size", "--max-size", "--min-size",
-    "--max-delete", "--timeout", "--contimeout", "--log-file",
+    "--copy-dest", "--link-dest", "--backup-dir", "--suffix", "--chmod",
+    "--chown", "--usermap", "--groupmap", "--block-size", "--max-size",
+    "--min-size", "--max-delete", "--timeout", "--contimeout", "--log-file",
     "--log-file-format", "--out-format", "--password-file", "--bwlimit",
     "--port", "--sockopts", "--rsync-path", "--remote-option",
     "--modify-window", "--checksum-choice", "--compress-choice",
@@ -1627,10 +1650,25 @@ COPY_LONG_VALUE = {
 }
 
 
+def long_option(name, opt):
+    """A long option as the command reads it: ("--name", takes_value). GNU
+    tools take an exact name or a unique prefix; an ambiguous prefix is an
+    error, so nothing gets written, and it comes back as itself."""
+    if name == "rsync":
+        return opt, opt in RSYNC_LONG_VALUE
+    table = GNU_LONG.get(name, [])
+    bare = opt[2:]
+    exact = [o for o in table if o.rstrip("=") == bare]
+    found = exact or [o for o in table if o.startswith(bare)]
+    if len(found) != 1:
+        return opt, False
+    return "--" + found[0].rstrip("="), found[0].endswith("=")
+
+
 class CopyArgs:
     """cp, mv, install, ln or rsync arguments: the sources, the destination,
     whether the destination is named as a folder (-t), whether it is named
-    as the final path (-T), and whether each source keeps its path under
+    as the final path (-T, which merges a folder source into it), and whether each source keeps its path under
     the destination (rsync -R, cp --parents)."""
 
     def __init__(self, name, args):
@@ -1655,6 +1693,7 @@ class CopyArgs:
                 end = True
             elif t.startswith("--"):
                 opt, eq, value = t.partition("=")
+                opt, takes_value = long_option(name, opt)
                 if not rsync and opt == "--target-directory":
                     if not eq and i < len(args):
                         a, value = args[i], args[i].text
@@ -1668,7 +1707,7 @@ class CopyArgs:
                 elif rsync and opt == "--files-from":
                     self.files_from = True
                     i += 0 if eq else 1
-                elif opt in COPY_LONG_VALUE and not eq:
+                elif takes_value and not eq:
                     i += 1
             else:
                 flags = t[1:]
@@ -1706,10 +1745,11 @@ def landing_paths(name, copy, ctx):
     destination (for rsync, the part after a "/./"), and that whole path
     counts."""
     dest = copy.dest
-    if dest is None or copy.no_target:
+    if dest is None:
         return []
     full = ctx.abspath(dest.text)
-    if not (copy.into_dir or dest.unknown or dest.text.endswith("/") or os.path.isdir(full)):
+    if not (copy.no_target or copy.into_dir or dest.unknown
+            or dest.text.endswith("/") or os.path.isdir(full)):
         return []
 
     def at(rel):
@@ -1736,6 +1776,13 @@ def landing_paths(name, copy, ctx):
             texts.append(src.text)
     landed = []
     for text in texts:
+        if copy.no_target:
+            # -T: the destination is the copy itself, so a folder's entries
+            # land straight inside it (as with "src/.").
+            if os.path.isdir(ctx.abspath(text)):
+                text = text.rstrip("/") + "/."
+            else:
+                continue
         if copy.keep_path:
             rel = text.split("/./")[-1] if name == "rsync" and "/./" in text else text
             rel = rel.split(":", 1)[-1] if name == "rsync" and ":" in rel.split("/")[0] else rel
