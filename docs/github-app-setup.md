@@ -108,8 +108,9 @@ the push on GitHub.
 
 ## 5. Protect the default branch
 
-The hooks refuse merges and direct writes to the default branch, and the
-guardrails refuse pushes to it, but they are guardrails on your machine. On
+The hooks refuse merges and the common API calls that write straight to the
+default branch, and the guardrails refuse pushes to it, but they are
+guardrails on your machine and can't know every API that writes to a branch. On
 GitHub, add a ruleset for the default branch (**Settings → Rules → Rulesets →
 New branch ruleset**, target the default branch) that requires a pull request
 before merging, and don't add the App to its bypass list. Then nothing the bot
@@ -144,10 +145,12 @@ does can land on the default branch without a human merging it.
     `GIT_CONFIG_COUNT`, `git -c credential.helper=...`, `GIT_SSH_COMMAND`
     and the like).
   - **Merges** (`gh pr merge`, the merge REST and GraphQL calls, including a
-    query in a file) and direct writes to the default branch through the API
-    (moving its ref, or a contents API write to it) are denied. The
-    guardrails deny merges and pushes to the default branch too; the agent
-    never merges.
+    query in a file) are denied, and so are the common API writes straight
+    to a branch: moving the default branch's ref or a contents API write to
+    it over REST, and the `updateRef`, `updateRefs` and
+    `createCommitOnBranch` GraphQL mutations on any branch. The guardrails
+    deny merges and pushes to the default branch too; the agent never
+    merges. For everything else, the ruleset in step 5 is the backstop.
   - Another local clone of the same GitHub repo counts as this repo.
 - **After each Bash call**, if this repo's HEAD moved to a new commit that
   isn't the bot's, the hook tells the agent to amend it
@@ -179,8 +182,8 @@ want a path that doesn't depend on the hook parsing the command.
   your own credentials: a script, a Makefile or `python3 -c` that pushes,
   `find ... -exec git push`, other clients such as `hub`, and direct API
   calls such as `curl` with a token. (`gh auth token` would print *your*
-  token; the guardrails deny it, but other ways to read your credentials
-  exist.) Commits made that way are still caught by the after-call check.
+  token, as would `gh auth status --show-token`; the guardrails deny both,
+  but other ways to read your credentials exist.) Commits made that way are still caught by the after-call check.
   Run pushes and gh writes directly, or through `gh-bot`, and keep your own
   credentials out of the agent's reach where you can.
 - **One repo per call.** A call that writes to this repo and another one is
@@ -190,8 +193,9 @@ want a path that doesn't depend on the hook parsing the command.
   into the repo or use `git -C <folder>`.
 - **The token is in that call's environment.** An agent that deliberately
   prints `$GH_TOKEN` in a call that pushes will see it. The guardrails deny
-  the other easy routes (reading the token cache, running
-  `bot_identity.py token` itself), but this one stays. It's the bot's token,
+  the other easy routes (reading a token cache file, running
+  `bot_identity.py token` itself), but this one stays, and so does a
+  recursive search of the cache's parent folder (`grep -r ~/.cache`). It's the bot's token,
   scoped to the App's permissions and repos, and expires within an hour,
   which is another reason to keep the App's permissions minimal.
 - **Commands you run yourself** (with `!` in Claude Code, or in your own

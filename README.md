@@ -149,7 +149,8 @@ The hooks in `.claude/hooks/bot_identity.py` work like this:
   token. If there's no token, or the push would use your own credentials
   (an SSH host alias, say), the call is denied. The token never appears in
   the command or in any output.
-- Merges, and API writes straight to the default branch, are refused.
+- Merges, and the common API calls that write straight to a branch, are
+  refused; a ruleset on GitHub is the real backstop (see the setup doc).
 
 `.claude/hooks/gh-bot` runs `gh` as the bot without relying on the hook,
 and refuses to run if it can't. See the setup doc for the limits: the hook

@@ -77,8 +77,10 @@ GH_LOCAL = {"auth", "alias", "config", "completion", "help", "version",
             "browse", "search", "status", "extension"}
 GH_READ_ACTIONS = {"view", "list", "ls", "status", "diff", "checks", "watch",
                    "download", "checkout", "clone", "verify", "help"}
+# Merges, and GraphQL mutations that write straight to a branch.
 MERGE_RE = re.compile(r"pulls/[^/\s]+/merge\b|/merges\b|mergePullRequest|"
-                      r"enablePullRequestAutoMerge|mergeBranch")
+                      r"enablePullRequestAutoMerge|mergeBranch|updateRefs?\b|"
+                      r"createCommitOnBranch")
 # git config keys that decide which credentials a push uses.
 CRED_CONFIG_RE = re.compile(r"^(url\..+|credential(\..+)?\.\w+|http(\..+)?\.\w+|"
                             r"core\.sshcommand|core\.askpass|remote\..+\.(push)?url|"
@@ -444,9 +446,25 @@ def assigned_values(cmd, ctx):
     return out
 
 
-def note_unsets(texts, scan):
+ENV_OPTS_WITH_VALUE = {"-C", "--chdir", "-P", "-a", "--argv0"}
+
+
+def note_unsets(resolved, scan):
     """Record what env -u, env -i, sudo and doas take out of the environment
-    of the command they run (the bot's GH_TOKEN and git config among it)."""
+    of the command they run (the bot's GH_TOKEN and git config among it).
+    A name the hook can't resolve counts as clearing everything.
+
+    Returns, for an env command, the index of the word where the command it
+    runs starts (env's own option parsing, which the guardrails' unwrapping
+    doesn't fully follow), or None."""
+    texts = [r.text for r in resolved]
+
+    def drop(k):
+        scan.unset.add(ENV_CLEARED if resolved[k].unknown else texts[k])
+
+    def drop_name(k, name):
+        scan.unset.add(ENV_CLEARED if resolved[k].unknown else name)
+
     for i, t in enumerate(texts):
         name = g.name_of(t)
         if name in ("sudo", "doas"):
@@ -456,21 +474,36 @@ def note_unsets(texts, scan):
             while k < len(texts):
                 w = texts[k]
                 if w in ("-u", "--unset") and k + 1 < len(texts):
-                    scan.unset.add(texts[k + 1])
+                    drop(k + 1)
+                    k += 2
+                    continue
+                if w in ENV_OPTS_WITH_VALUE:
                     k += 2
                     continue
                 if w.startswith("--unset="):
-                    scan.unset.add(w.split("=", 1)[1])
-                elif w.startswith("-u") and len(w) > 2:
-                    scan.unset.add(w[2:])
-                elif w in ("-i", "--ignore-environment", "-"):
+                    drop_name(k, w.split("=", 1)[1])
+                elif w in ("--ignore-environment", "-"):
                     scan.unset.add(ENV_CLEARED)
+                elif w.startswith("-") and not w.startswith("--") and w[1:2] not in ("C", "P", "a"):
+                    # A cluster of short options, such as -iu NAME or -uNAME.
+                    # (-Cdir, -Ppath and -aname carry a value instead.)
+                    flags = w[1:]
+                    if "u" in flags:
+                        rest = flags[flags.index("u") + 1:]
+                        if rest:
+                            drop_name(k, rest)
+                        elif k + 1 < len(texts):
+                            drop(k + 1)
+                            k += 1
+                    if "i" in flags.split("u", 1)[0]:
+                        scan.unset.add(ENV_CLEARED)
                 elif not (w.startswith("-") or g.ASSIGN_RE.match(w)):
                     break
                 k += 1
-            return
+            return k
         elif not g.ASSIGN_RE.match(t) and name not in g.WRAPPERS:
-            return
+            return None
+    return None
 
 
 def changed_env(names, scan, patterns):
@@ -496,14 +529,28 @@ def scan_command(cmd, ctx, scan, depth):
             else:
                 ctx.vars[name] = value
         return
-    first = [r.text for w in cmd.words[:1] for r in g.resolve_all(w, ctx.vars)]
     texts = [g.resolve(w, ctx.vars).text for w in cmd.words]
-    note_unsets(texts, scan)
-    if first and g.name_of(first[0]) == "env" and any(
+    start = note_unsets([g.resolve(w, ctx.vars) for w in cmd.words], scan)
+    if start is not None and any(
             t in ("-S", "--split-string") or t.startswith(("-S", "--split-string="))
-            for t in texts[1:]):
+            for t in texts[1:start]):
         if re.search(r"\b(git|gh)\b", " ".join(texts)):
             scan.add("opaque", ctx.cwd, "env -S")
+        return
+    if start is not None:
+        # Run what env runs, with env's VAR=value words as assignments.
+        inner = g.Command()
+        inner.assigns = list(cmd.assigns)
+        inner.redirs = cmd.redirs
+        for w, t in zip(cmd.words[:start], texts[:start]):
+            m = g.ASSIGN_RE.match(t)
+            if m and not t.startswith("-"):
+                value = g.Word()
+                value.add("q", t[m.end():])
+                inner.assigns.append((m.group(1), value))
+        inner.words = cmd.words[start:]
+        if inner.words:
+            scan_command(inner, ctx, scan, depth)
         return
     try:
         eff = g.effective(cmd, ctx, depth)
@@ -517,8 +564,24 @@ def scan_command(cmd, ctx, scan, depth):
     env_values = assigned_values(cmd, ctx)
     words = [a.text for a in args]
     if name == "unset":
-        scan.unset.update(w for w in words if not w.startswith("-"))
+        for a in args:
+            if a.unknown:
+                scan.unset.add(ENV_CLEARED)
+            elif not a.text.startswith("-"):
+                scan.unset.add(a.text)
     elif name in ("export", "declare", "local", "readonly", "typeset"):
+        # export -n NAME and declare/typeset +x NAME keep the variable but
+        # stop passing it to commands: as good as unset for git and gh.
+        flags = [a.text for a in args if a.text[:1] in ("-", "+")]
+        unexports = (name == "export" and any(f.startswith("-") and "n" in f for f in flags)) \
+            or (name in ("declare", "typeset", "local") and any(f.startswith("+") and "x" in f
+                                                                   for f in flags))
+        if unexports:
+            for a in args:
+                if a.unknown:
+                    scan.unset.add(ENV_CLEARED)
+                elif a.text[:1] not in ("-", "+"):
+                    scan.unset.add(a.text.split("=", 1)[0])
         for a in args:
             m = g.ASSIGN_RE.match(a.text)
             if m:
@@ -790,13 +853,13 @@ def merge_problem(words, cwd):
     if seq[:1] != ["api"]:
         return None
     if any(MERGE_RE.search(w) for w in words):
-        return "`gh api` call would merge a pull request or branch"
+        return "`gh api` call would merge, or write to a branch directly"
     contents = api_file_contents(words, cwd)
     if contents is None:
         return ("the gh api call sends a file or stdin that the hook can't read to check "
                 "for a merge. Pass the query or fields inline")
     if any(MERGE_RE.search(c) for c in contents):
-        return "`gh api` call sends a file that would merge a pull request or branch"
+        return "`gh api` call sends a file that would merge, or write to a branch directly"
     return None
 
 

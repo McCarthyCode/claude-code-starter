@@ -494,6 +494,9 @@ def test_writes_fail_closed_when_no_token(e, command):
     "gh pr create --fill",
     "gh -R ACME/Widgets pr create --fill",
     "gh pr create --repo github.com/acme/widgets --fill",
+    "env -C . gh pr create --fill",
+    "env FOO=1 git push origin feature",
+    "export FOO=1; declare -x BAR=2; gh pr create --fill",
     "gh api repos/acme/widgets/issues -f title=x",
 ])
 def test_writes_get_the_token(e, command):
@@ -542,6 +545,17 @@ def test_token_fetch_failing_at_run_time_stops_the_call(e):
     "GH_CONFIG_DIR=/x gh pr create --fill",
     "GH_HOST=example.com gh pr create --fill",
     "export GH_TOKEN=x; gh issue comment 3 --body hi",
+    "export -n GH_TOKEN; gh pr create --fill",
+    "declare +x GH_TOKEN; gh pr create --fill",
+    "typeset +x GH_TOKEN; gh pr create --fill",
+    'unset "$1"; gh pr create --fill',
+    "env -C . -u GH_TOKEN gh pr create --fill",
+    "env -vu GH_TOKEN gh pr create --fill",
+    "env -uGH_TOKEN gh pr create --fill",
+    "env -iv gh pr create --fill",
+    "env -v -u GH_TOKEN -- gh pr create --fill",
+    "env GH_TOKEN= gh pr create --fill",
+    "nice env -u GH_TOKEN gh pr create --fill",
 ])
 def test_gh_with_credential_overrides_is_refused(e, command):
     assert "another login" in denied(e.hook("pre", command))
@@ -556,6 +570,9 @@ def test_gh_with_credential_overrides_is_refused(e, command):
     "GIT_CONFIG_KEY_7=url.git@github.com:.insteadOf GIT_CONFIG_VALUE_7=https://github.com/ "
     "git push origin feature",
     "unset GH_TOKEN; git push origin feature",
+    "export -n GIT_CONFIG_COUNT; git push origin feature",
+    "typeset +x GIT_CONFIG_COUNT; git push origin feature",
+    'env -u "$V" git push origin feature',
 ])
 def test_push_with_git_config_env_overrides_is_refused(e, command):
     assert "credentials" in denied(e.hook("pre", command))
@@ -624,13 +641,16 @@ def test_merge_in_a_file_is_refused(e):
 
 
 @pytest.mark.parametrize("command", [
+    "gh api graphql -f query='mutation { updateRef(input: {}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { commit { oid } } }'",
     "gh api -X PATCH repos/acme/widgets/git/refs/heads/main -f sha=abc",
     "gh api -X DELETE repos/acme/widgets/git/refs/heads/master",
     "gh api -X PUT repos/acme/widgets/contents/x.txt -f message=m -f content=eA==",
     "gh api -X PUT repos/acme/widgets/contents/x.txt -f message=m -f branch=main",
 ])
 def test_api_writes_to_the_default_branch_are_refused(e, command):
-    assert "default branch" in denied(e.hook("pre", command))
+    reason = denied(e.hook("pre", command))
+    assert "default branch" in reason or "branch directly" in reason
 
 
 def test_api_writes_to_a_feature_branch_get_the_token(e):
