@@ -1,0 +1,5 @@
+{
+  "_about": "Hook groups that older releases of the starter put in .claude/settings.json and the current template no longer has, by event. merge.py replaces a group listed here with the template's new one on upgrade. When you change a hook group in template/.claude/settings.json, add its old version here. Every release so far (v0.2.0 to v0.4.1) registered the same groups as the template does now, so the lists are empty.",
+  "PreToolUse": [],
+  "PostToolUse": []
+}

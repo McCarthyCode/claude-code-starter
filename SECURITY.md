@@ -22,10 +22,17 @@ In scope:
 - **Guardrail bypasses.** A command or tool call that a shipped rule in
   `.claude/guardrails.json` is meant to block, but that gets through the
   hook. See [Guardrails](README.md#guardrails) for what the rules cover.
-- **The installer.** `install.sh` doing something unsafe in the target repo,
-  such as overwriting a file without `--force` or writing outside the target.
-  It refuses to write through a symlinked destination, even with `--force`,
-  so a way to make it do so is in scope.
+- **The installer.** `install.sh` (and `installer/merge.py`, which it runs)
+  doing something unsafe in the target repo, such as:
+  - overwriting a file without `--force`, replacing an existing `CLAUDE.md`
+    at all, or writing outside the target (a hard link included). It
+    refuses to write through a symlinked destination, even with `--force`,
+    so a way to make it do so is in scope;
+  - a merge into an existing `.claude/settings.json` that drops or weakens
+    one of your permission rules or hooks, or leaves out one of the
+    starter's deny rules or hook registrations while reporting success;
+  - `--dry-run` changing anything in the target, or a refused install
+    leaving it half-changed.
 - **Secret leaks.** The hooks revealing the contents of a secret file, or
   other secrets, in their output or logs.
 
