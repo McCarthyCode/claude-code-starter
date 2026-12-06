@@ -38,6 +38,11 @@ nothing, and the agent works as you, exactly as before.
 
    Leave everything else at **No access**. Without Workflows, GitHub rejects
    a push that changes a workflow file, which is a reasonable default.
+
+   Contents: write lets the App write to any branch through the API, so
+   GitHub is the real backstop for your default branch: protect it with a
+   ruleset that requires pull requests, with no bypass for the App (see
+   step 5).
 6. **Where can this GitHub App be installed?** **Only on this account**.
 7. **Create GitHub App**. Note the **App ID** at the top of the App's page.
 
@@ -101,6 +106,15 @@ Then start Claude Code and ask the agent to make a commit on a branch and
 push it. `git log -1 --format='%an <%ae>'` should show the bot, and so should
 the push on GitHub.
 
+## 5. Protect the default branch
+
+The hooks refuse merges and direct writes to the default branch, and the
+guardrails refuse pushes to it, but they are guardrails on your machine. On
+GitHub, add a ruleset for the default branch (**Settings → Rules → Rulesets →
+New branch ruleset**, target the default branch) that requires a pull request
+before merging, and don't add the App to its bypass list. Then nothing the bot
+does can land on the default branch without a human merging it.
+
 ## How it works
 
 `.claude/settings.json` registers `bot_identity.py` as a `PreToolUse` and a
@@ -119,13 +133,22 @@ the push on GitHub.
   - **Pushes and gh writes** (anything but reads such as `gh pr view`, `gh pr
     list` or a `gh api` GET): an installation token goes to gh as `GH_TOKEN`
     and to git through a credential helper that only answers for
-    `https://github.com`. `git@github.com:` remotes are rewritten to HTTPS for
-    the call, so a push can't fall back to your SSH key. This **fails
-    closed**: if the token can't be minted, or the push would go somewhere
-    the token doesn't cover (an SSH host alias, another host), the call is
-    denied, with the reason.
-  - **Merges** (`gh pr merge`, the merge API) are denied. The guardrails
-    deny them too; the agent never merges.
+    `https://github.com`. Your own credential helpers and any github.com
+    `http.extraHeader` are switched off for the call, and `git@github.com:`
+    remotes are rewritten to HTTPS, so a push can't fall back to your SSH key
+    or your stored credentials. This **fails closed**: the call is denied,
+    with the reason, if the token can't be minted, if the push would go
+    somewhere the token doesn't cover (an SSH host alias, another host), or
+    if the command changes the environment or git config those protections
+    rely on (`unset GH_TOKEN`, `env -u`, `env -i`, `sudo`,
+    `GIT_CONFIG_COUNT`, `git -c credential.helper=...`, `GIT_SSH_COMMAND`
+    and the like).
+  - **Merges** (`gh pr merge`, the merge REST and GraphQL calls, including a
+    query in a file) and direct writes to the default branch through the API
+    (moving its ref, or a contents API write to it) are denied. The
+    guardrails deny merges and pushes to the default branch too; the agent
+    never merges.
+  - Another local clone of the same GitHub repo counts as this repo.
 - **After each Bash call**, if this repo's HEAD moved to a new commit that
   isn't the bot's, the hook tells the agent to amend it
   (`git commit --amend --reset-author --no-edit`) before pushing.
@@ -151,20 +174,26 @@ want a path that doesn't depend on the hook parsing the command.
 
 ## Limits
 
-- **It covers what it can see.** A push or gh call inside a script, a
-  Makefile or another program runs with your own credentials, because the
-  hook only sees the Bash command. Commits made that way are still caught by
-  the after-call check. Run pushes and gh writes directly, or through
-  `gh-bot`.
+- **It covers what it can see.** The hook only sees git and gh calls in
+  the Bash command itself. Anything else that writes to GitHub runs with
+  your own credentials: a script, a Makefile or `python3 -c` that pushes,
+  `find ... -exec git push`, other clients such as `hub`, and direct API
+  calls such as `curl` with a token. (`gh auth token` would print *your*
+  token; the guardrails deny it, but other ways to read your credentials
+  exist.) Commits made that way are still caught by the after-call check.
+  Run pushes and gh writes directly, or through `gh-bot`, and keep your own
+  credentials out of the agent's reach where you can.
 - **One repo per call.** A call that writes to this repo and another one is
   denied; run them separately. Writes to other repos are left alone (their
   own config, if any, applies there).
 - **`--git-dir`, `--work-tree` and `GIT_DIR`** are refused for writes; `cd`
   into the repo or use `git -C <folder>`.
 - **The token is in that call's environment.** An agent that deliberately
-  prints `$GH_TOKEN` in a call that pushes will see it. It's the bot's
-  token, scoped to the App's permissions and repos, and expires within an
-  hour, but it's another reason to keep the App's permissions minimal.
+  prints `$GH_TOKEN` in a call that pushes will see it. The guardrails deny
+  the other easy routes (reading the token cache, running
+  `bot_identity.py token` itself), but this one stays. It's the bot's token,
+  scoped to the App's permissions and repos, and expires within an hour,
+  which is another reason to keep the App's permissions minimal.
 - **Commands you run yourself** (with `!` in Claude Code, or in your own
   terminal) don't go through hooks and use your identity, as they should.
 
@@ -176,11 +205,19 @@ the App or delete its private key on GitHub.
 ## Troubleshooting
 
 - **"couldn't get an installation token (... HTTP 401 ...)"**: the App ID
-  doesn't match the key, or the key was deleted on GitHub.
+  doesn't match the key, the key was deleted on GitHub, or this machine's
+  clock is off by more than a minute (the App's token request is only valid
+  for a few minutes from the local time).
 - **"HTTP 404"**: the installation ID is wrong, or the App was uninstalled.
 - **"the openssl command isn't installed"**: install OpenSSL (or LibreSSL).
-- **"isn't an https://github.com/ or git@github.com: URL"**: the remote uses
-  an SSH host alias from `~/.ssh/config` (such as `github-work:`). Point it
-  at github.com: `git remote set-url origin https://github.com/owner/repo.git`.
+- **"... even after the bot's rewrites to https://github.com/"**: the remote
+  uses an SSH host alias from `~/.ssh/config` (such as `github-work:`), or a
+  `remote.<name>.pushurl` that a `url.*.insteadOf` in your git config turns
+  into an SSH URL. Point it at github.com:
+  `git remote set-url origin https://github.com/owner/repo.git` (and remove
+  any `pushurl`).
+- **"sets an http.*.extraHeader"**: the repo's git config has an
+  authorization header for GitHub, often left by `actions/checkout`. Remove
+  it with `git config --unset-all http.https://github.com/.extraheader`.
 - **A push is rejected for a workflow file**: give the App the Workflows
   permission, or push that change yourself.

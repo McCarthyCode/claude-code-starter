@@ -87,7 +87,11 @@ CRED_ENV = {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "SSH_ASKPASS",
             "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
             "GIT_CONFIG", "GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
             "GH_TOKEN", "GH_CONFIG_DIR"}
+GIT_CONFIG_ENV_RE = re.compile(r"^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$")
+GH_CRED_ENV = {"GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "GH_CONFIG_DIR",
+               "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}
 GIT_LOCATION_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"}
+ENV_CLEARED = "*"  # stands for env -i, sudo and friends: the whole environment
 SSH_GITHUB = ("git@github.com:", "ssh://git@github.com/", "ssh://github.com/",
               "git+ssh://git@github.com/", "ssh+git://git@github.com/",
               "git://github.com/")
@@ -410,6 +414,7 @@ class Scan:
         self.ctx = g.Context([], project, cwd, variables)
         self.ctx.vars["PWD"] = cwd
         self.ops = []
+        self.unset = set()  # variables the command unsets, anywhere in it
 
     def add(self, kind, where, detail, slug=None):
         self.ops.append(Op(kind, where, detail, slug))
@@ -439,6 +444,47 @@ def assigned_values(cmd, ctx):
     return out
 
 
+def note_unsets(texts, scan):
+    """Record what env -u, env -i, sudo and doas take out of the environment
+    of the command they run (the bot's GH_TOKEN and git config among it)."""
+    for i, t in enumerate(texts):
+        name = g.name_of(t)
+        if name in ("sudo", "doas"):
+            scan.unset.add(ENV_CLEARED)
+        elif name == "env":
+            k = i + 1
+            while k < len(texts):
+                w = texts[k]
+                if w in ("-u", "--unset") and k + 1 < len(texts):
+                    scan.unset.add(texts[k + 1])
+                    k += 2
+                    continue
+                if w.startswith("--unset="):
+                    scan.unset.add(w.split("=", 1)[1])
+                elif w.startswith("-u") and len(w) > 2:
+                    scan.unset.add(w[2:])
+                elif w in ("-i", "--ignore-environment", "-"):
+                    scan.unset.add(ENV_CLEARED)
+                elif not (w.startswith("-") or g.ASSIGN_RE.match(w)):
+                    break
+                k += 1
+            return
+        elif not g.ASSIGN_RE.match(t) and name not in g.WRAPPERS:
+            return
+
+
+def changed_env(names, scan, patterns):
+    """The first variable among names, or that the command unsets, that
+    matches: a set of names or a regex."""
+    for n in sorted(set(names) | scan.unset):
+        if n == ENV_CLEARED:
+            return "a cleared environment (env -i, sudo)"
+        if (isinstance(patterns, set) and n in patterns) or \
+                (not isinstance(patterns, set) and patterns.match(n)):
+            return n
+    return None
+
+
 def scan_command(cmd, ctx, scan, depth):
     for body in g.command_subs(cmd):
         scan_script(body, ctx.child(), scan, depth + 1)
@@ -452,6 +498,7 @@ def scan_command(cmd, ctx, scan, depth):
         return
     first = [r.text for w in cmd.words[:1] for r in g.resolve_all(w, ctx.vars)]
     texts = [g.resolve(w, ctx.vars).text for w in cmd.words]
+    note_unsets(texts, scan)
     if first and g.name_of(first[0]) == "env" and any(
             t in ("-S", "--split-string") or t.startswith(("-S", "--split-string="))
             for t in texts[1:]):
@@ -469,7 +516,9 @@ def scan_command(cmd, ctx, scan, depth):
     name, args, _, env_names = eff
     env_values = assigned_values(cmd, ctx)
     words = [a.text for a in args]
-    if name in ("export", "declare", "local", "readonly", "typeset"):
+    if name == "unset":
+        scan.unset.update(w for w in words if not w.startswith("-"))
+    elif name in ("export", "declare", "local", "readonly", "typeset"):
         for a in args:
             m = g.ASSIGN_RE.match(a.text)
             if m:
@@ -586,9 +635,10 @@ def scan_git(args, env_names, env_values, ctx, scan, depth, alias_depth=0):
                  "(or use git -C <folder>) instead")
         return
     if kind in ("push", "opaque"):
-        cred_env = sorted((set(env_names) | ctx.assigned) & CRED_ENV)
+        names = set(env_names) | ctx.assigned
+        cred_env = changed_env(names, scan, CRED_ENV) or changed_env(names, scan, GIT_CONFIG_ENV_RE)
         if cred_config or cred_env:
-            what = cred_config[0] if cred_config else cred_env[0]
+            what = cred_config[0] if cred_config else cred_env
             scan.add("refuse", cwd, f"`{detail}` sets {what}, which changes the credentials "
                      "a push uses, so the bot identity can't vouch for it. Drop it and push again")
             return
@@ -632,25 +682,35 @@ def scan_gh(name, args, env_values, ctx, scan, depth, alias_depth=0):
     elif slug is None and "GH_REPO" in ctx.vars and "GH_REPO" in ctx.assigned:
         slug = ctx.vars["GH_REPO"]
     seq = g.gh_positional(words, 2)
-    merging = seq == ["pr", "merge"] or (
-        seq[:1] == ["api"] and any(MERGE_RE.search(w) for w in words))
-    if merging:
-        scan.add("merge", ctx.cwd, f"`{name} {' '.join(seq)}` would merge a pull request")
+    problem = merge_problem(words, ctx.cwd or ctx.project)
+    if problem:
+        kind = "merge" if problem.startswith("`") else "refuse"
+        scan.add(kind, ctx.cwd, problem)
         return
     if name == "gh-bot":
         return  # gh-bot brings its own token and its own merge check
     if not seq or seq[0] in GH_LOCAL:
         return
+    cred_env = changed_env(set(env_values) | ctx.assigned, scan, GH_CRED_ENV)
+    if cred_env:
+        scan.add("refuse", ctx.cwd, f"`gh {' '.join(seq)}` with {cred_env} changed, which "
+                 "would make gh use another login than the bot's. Drop it and run gh again")
+        return
     if any(a.unknown and not a.text.startswith("-") for a in args[:3]):
         scan.add("gh", ctx.cwd, "gh " + " ".join(words[:2]), slug)
         return
     if seq[0] == "api":
-        if not api_writes(words):
+        contents = api_file_contents(words, ctx.cwd or ctx.project) or []
+        if not api_writes(words, contents):
             return
-        path = next((w for w in words[words.index("api") + 1:] if not w.startswith("-")), "")
+        path = api_path(words)
         m = re.match(r"/?repos/([^/]+)/([^/?#]+)", path)
         if m:
             slug = f"{m.group(1)}/{m.group(2)}"
+        problem = default_branch_write(words, path, ctx.project)
+        if problem:
+            scan.add("merge", ctx.cwd, problem)
+            return
         scan.add("gh", ctx.cwd, f"gh api {path}".strip(), slug)
         return
     if seq[0] in g.GH_BUILTINS:
@@ -678,7 +738,125 @@ def scan_gh(name, args, env_values, ctx, scan, depth, alias_depth=0):
         scan.add("gh", ctx.cwd, f"gh {seq[0]}", slug)  # an extension: assume it writes
 
 
-def api_writes(words):
+def api_path(words):
+    rest = words[words.index("api") + 1:] if "api" in words else []
+    skip = False
+    for w in rest:
+        if skip:
+            skip = False
+        elif w in ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input",
+                   "-H", "--header", "-q", "--jq", "-t", "--template", "--hostname",
+                   "--cache", "-p", "--preview"):
+            skip = True
+        elif not w.startswith("-"):
+            return w
+    return ""
+
+
+def api_file_contents(words, cwd):
+    """The files a gh api call sends (--input FILE, -F key=@FILE), read; or
+    None if one can't be read (stdin, missing, unreadable)."""
+    files = []
+    for i, t in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else None
+        if t == "--input" and nxt is not None:
+            files.append(nxt)
+        elif t.startswith("--input="):
+            files.append(t.split("=", 1)[1])
+        elif t in ("-F", "--field") and nxt is not None and re.match(r"^[^=]+=@", nxt):
+            files.append(nxt.split("=@", 1)[1])
+        elif t.startswith("--field=") and "=@" in t[8:]:
+            files.append(t[8:].split("=@", 1)[1])
+    out = []
+    for f in files:
+        if f == "-":
+            return None
+        try:
+            with open(os.path.join(cwd, os.path.expanduser(f)), encoding="utf-8",
+                      errors="replace") as fh:
+                out.append(fh.read(1 << 20))
+        except OSError:
+            return None
+    return out
+
+
+def merge_problem(words, cwd):
+    """A reason to refuse a gh (or gh-bot) call that would merge, or None.
+    Reasons starting with a backtick are merges; others are files the check
+    couldn't read."""
+    seq = g.gh_positional(words, 2)
+    if seq == ["pr", "merge"]:
+        return "`gh pr merge` would merge a pull request"
+    if seq[:1] != ["api"]:
+        return None
+    if any(MERGE_RE.search(w) for w in words):
+        return "`gh api` call would merge a pull request or branch"
+    contents = api_file_contents(words, cwd)
+    if contents is None:
+        return ("the gh api call sends a file or stdin that the hook can't read to check "
+                "for a merge. Pass the query or fields inline")
+    if any(MERGE_RE.search(c) for c in contents):
+        return "`gh api` call sends a file that would merge a pull request or branch"
+    return None
+
+
+def default_branches(project):
+    out = run_git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], project)
+    if out and out.startswith("origin/"):
+        return {out[len("origin/"):]}
+    return {"main", "master"}
+
+
+def field_value(words, key):
+    for i, t in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if t in ("-f", "-F", "--field", "--raw-field") and nxt.startswith(key + "="):
+            return nxt.split("=", 1)[1]
+        for opt in ("--field=", "--raw-field="):
+            if t.startswith(opt + key + "="):
+                return t.split("=", 2)[2]
+    return None
+
+
+def default_branch_write(words, path, project):
+    """A reason to refuse a gh api write straight to the default branch:
+    moving its ref, or a contents API write to it."""
+    method = api_method(words)
+    m = re.match(r"/?repos/[^/]+/[^/]+/(.*)$", path)
+    if not m or method in ("GET", "HEAD"):
+        return None
+    rest = m.group(1).split("?", 1)[0]
+    defaults = default_branches(project)
+    ref = re.match(r"git/refs/heads/(.+)$", rest)
+    if ref and ref.group(1) in defaults:
+        return (f"`gh api -X {method} {path}` would move the default branch directly; "
+                "changes reach it through pull requests")
+    if rest.startswith("contents/") and method in ("PUT", "DELETE"):
+        branch = field_value(words, "branch")
+        if branch is None or branch in defaults:
+            return (f"`gh api -X {method} {path}` would commit to the default branch "
+                    "directly; pass -f branch=<feature-branch> and open a pull request")
+    return None
+
+
+def api_method(words):
+    method = None
+    fields = False
+    for i, t in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if t in ("-X", "--method"):
+            method = nxt.upper()
+        elif t.startswith("--method="):
+            method = t.split("=", 1)[1].upper()
+        elif t.startswith("-X") and len(t) > 2:
+            method = t[2:].upper()
+        elif t in ("-f", "-F", "--field", "--raw-field", "--input") or \
+                t.startswith(("--field=", "--raw-field=", "--input=")):
+            fields = True
+    return method or ("POST" if fields else "GET")
+
+
+def api_writes(words, contents=()):
     """Whether a gh api call sends anything but a GET, or a GraphQL mutation."""
     method = None
     fields = False
@@ -693,13 +871,8 @@ def api_writes(words):
         elif t in ("-f", "-F", "--field", "--raw-field", "--input") or \
                 t.startswith(("--field=", "--raw-field=", "--input=")):
             fields = True
-    graphql = "graphql" in words
-    if graphql:
-        if any(re.search(r"\bmutation\b", w, re.IGNORECASE) for w in words):
-            return True
-        # A query from a file or stdin can't be checked; assume it writes.
-        return any(w == "--input" or w.startswith("--input=") or
-                   re.match(r"^\w+=@", w) for w in words)
+    if api_path(words) == "graphql":
+        return any(re.search(r"\bmutation\b", w, re.IGNORECASE) for w in [*words, *contents])
     if method is None:
         method = "POST" if fields else "GET"
     return method not in ("GET", "HEAD")
@@ -735,7 +908,10 @@ def in_project(op, project_common, project_slugs):
     common = common_dir(op.where)
     if common is None:
         return None
-    return common == project_common
+    if common == project_common:
+        return True
+    # Another clone of the same GitHub repo is this repo too.
+    return bool(project_slugs and github_slugs(op.where) & project_slugs)
 
 
 # ---------------------------------------------------------------------------
@@ -776,9 +952,10 @@ def push_url_problem(url):
         return None
     if url.startswith("file://") or url.startswith("/") or url.startswith("."):
         return None  # a local repo: nothing goes over the network
-    return (f"`{url}` isn't an https://github.com/ or git@github.com: URL, so the push "
-            "would use your own credentials (an SSH host alias, another host, or "
-            "credentials in the URL). Point the remote at github.com, or ask the user to push")
+    return (f"`{url}`, even after the bot's rewrites to https://github.com/, so the push "
+            "would use the user's own credentials (an SSH host alias, another host, "
+            "credentials in the URL, or a url.*.insteadOf that the rewrite can't undo). "
+            "Point the remote at https://github.com/ or git@github.com:, or ask the user to push")
 
 
 # ---------------------------------------------------------------------------
@@ -805,8 +982,14 @@ def config_entries(with_token):
             ("credential.helper", ""),  # drop your own helpers for this call
             ("credential.helper", "!" + self_command("credential")),
             ("http.extraHeader", ""),
+            ("http.https://github.com/.extraHeader", ""),
         ]
         entries += [("url.https://github.com/.insteadOf", u) for u in SSH_GITHUB]
+        # pushInsteadOf wins over insteadOf for pushes, so a global
+        # url.git@github.com:.insteadOf=https://github.com/ can't send the
+        # push back to SSH.
+        entries += [("url.https://github.com/.pushInsteadOf", u)
+                    for u in ("https://github.com/",) + SSH_GITHUB]
     return entries
 
 
@@ -883,13 +1066,15 @@ def pre_hook(payload, env):
     scan = Scan(project, cwd, env)
     if re.search(r"git|gh", command):
         scan_script(command, scan.ctx, scan, 0)
-    project_slugs = github_slugs(project) if any(op.slug for op in scan.ops) else set()
+    project_slugs = github_slugs(project) if scan.ops else set()
     ours, others = [], []
     for op in scan.ops:
         (others if in_project(op, project_common, project_slugs) is False else ours).append(op)
 
-    dirs = {cwd} | {op.where for op in ours if op.where and os.path.isdir(op.where)}
-    record_call(call_id, [d for d in dirs if common_dir(d) == project_common])
+    dirs = {op.where for op in ours if op.where and os.path.isdir(op.where)}
+    if common_dir(cwd) == project_common:
+        dirs.add(cwd)
+    record_call(call_id, sorted(dirs))
     for op in scan.ops:
         if op.kind == "merge":
             return deny(f"refused: {op.detail}. The agent never merges; a human does. "
@@ -944,7 +1129,14 @@ def pre_hook(payload, env):
             for url in urls:
                 problem = push_url_problem(url)
                 if problem:
-                    return deny(f"{op.detail} to {problem}.")
+                    return deny(f"{op.detail} would go to {problem}.")
+                header = run_git(["config", "--get-urlmatch", "http.extraheader", url],
+                                 op.where, cfg_env) if url.startswith("https://") else None
+                if header:
+                    return deny(f"{op.detail}: git config sets an http.*.extraHeader for "
+                                f"{url}, which would send the user's own credentials with "
+                                "the push. Ask the user to remove it (it's often left by "
+                                "actions/checkout).")
     elif identity_error:
         return None  # commits fail open; the PostToolUse check flags them
 
@@ -1085,9 +1277,13 @@ def main(argv):
         args = argv[2:]
         if args[:1] == ["--"]:
             args = args[1:]
-        seq = g.gh_positional(args, 2)
-        if seq == ["pr", "merge"] or (seq[:1] == ["api"] and any(MERGE_RE.search(a) for a in args)):
-            sys.stderr.write("gh-bot: refusing to merge. A human merges every pull request.\n")
+        problem = merge_problem(args, os.getcwd())
+        if problem is None and g.gh_positional(args, 1) == ["api"]:
+            project = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or hooks_project())
+            problem = default_branch_write(args, api_path(args), project)
+        if problem:
+            sys.stderr.write(f"gh-bot: refusing: {problem}. A human merges every pull "
+                             "request.\n")
             return 1
         return 0
     sys.stderr.write(__doc__.split("\n\n")[3] + "\n")

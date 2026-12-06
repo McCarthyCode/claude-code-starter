@@ -532,6 +532,69 @@ def test_token_fetch_failing_at_run_time_stops_the_call(e):
     assert "SHOULD-NOT-RUN" not in result.stdout
 
 
+@pytest.mark.parametrize("command", [
+    "unset GH_TOKEN; gh pr create --fill",
+    "env -u GH_TOKEN gh pr create --fill",
+    "env --unset=GH_TOKEN gh pr create --fill",
+    "env -i PATH=/usr/bin gh pr create --fill",
+    "sudo gh pr create --fill",
+    "GH_TOKEN= gh pr create --fill",
+    "GH_CONFIG_DIR=/x gh pr create --fill",
+    "GH_HOST=example.com gh pr create --fill",
+    "export GH_TOKEN=x; gh issue comment 3 --body hi",
+])
+def test_gh_with_credential_overrides_is_refused(e, command):
+    assert "another login" in denied(e.hook("pre", command))
+
+
+@pytest.mark.parametrize("command", [
+    "GIT_CONFIG_COUNT=0 git push origin feature",
+    "export GIT_CONFIG_COUNT=0; git push origin feature",
+    "unset GIT_CONFIG_COUNT; git push origin feature",
+    "env -u GIT_CONFIG_COUNT git push origin feature",
+    "env -i PATH=/usr/bin git push origin feature",
+    "GIT_CONFIG_KEY_7=url.git@github.com:.insteadOf GIT_CONFIG_VALUE_7=https://github.com/ "
+    "git push origin feature",
+    "unset GH_TOKEN; git push origin feature",
+])
+def test_push_with_git_config_env_overrides_is_refused(e, command):
+    assert "credentials" in denied(e.hook("pre", command))
+
+
+def test_github_extraheader_is_cleared_or_refused(e):
+    git("config", "http.https://github.com/.extraheader", "AUTHORIZATION: basic human",
+        cwd=e.project, env=e.env)
+    new = updated(e.hook("pre", "git push origin feature")).removesuffix("git push origin feature")
+    result = e.shell(new + "git config --get-urlmatch http.extraheader "
+                     "https://github.com/acme/widgets.git\n")
+    assert result.stdout.strip() == ""
+    # A more specific one survives the reset, so the push is refused.
+    git("config", "http.https://github.com/acme/widgets.git.extraheader", "X: human",
+        cwd=e.project, env=e.env)
+    assert "extraHeader" in denied(e.hook("pre", "git push origin feature", call_id="toolu_2"))
+
+
+def test_global_insteadof_to_ssh_is_undone_for_pushes(e):
+    (e.home / ".gitconfig").write_text((e.home / ".gitconfig").read_text()
+                                       + '[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n')
+    new = updated(e.hook("pre", "git push origin feature")).removesuffix("git push origin feature")
+    result = e.shell(new + "git remote get-url --push origin\n")
+    assert result.stdout.strip() == "https://github.com/acme/widgets.git"
+
+
+def test_another_clone_of_the_same_repo_counts(e, tmp_path):
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    git("init", "-q", "-b", "feature", cwd=clone, env=e.env)
+    git("remote", "add", "origin", "git@github.com:Acme/Widgets.git", cwd=clone, env=e.env)
+    new = updated(e.hook("pre", f"git -C {clone} commit --allow-empty -m x"))
+    assert e.shell(new).returncode == 0
+    assert e.author(clone) == f"{BOT}|{BOT}"
+    assert "GH_TOKEN=$(" in updated(e.hook("pre", f"cd {clone} && git push", call_id="toolu_2"))
+    assert "GH_TOKEN=$(" in updated(e.hook("pre", f"cd {clone} && gh pr create --fill",
+                                           call_id="toolu_3"))
+
+
 # --- merges -------------------------------------------------------------------
 
 
@@ -544,6 +607,37 @@ def test_token_fetch_failing_at_run_time_stops_the_call(e):
 ])
 def test_merges_are_refused(e, command):
     assert "never merges" in denied(e.hook("pre", command))
+
+
+def test_merge_in_a_file_is_refused(e):
+    (e.project / "m.graphql").write_text(
+        'mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\n')
+    (e.project / "q.graphql").write_text("query { viewer { login } }\n")
+    (e.project / "c.graphql").write_text("mutation { addStar(input: {}) { clientMutationId } }\n")
+    assert "never merges" in denied(e.hook("pre", "gh api graphql -F query=@m.graphql"))
+    assert "never merges" in denied(e.hook("pre", "gh api -X PUT repos/acme/widgets/pulls/1/x "
+                                                  "--input m.graphql"))
+    assert "can't read" in denied(e.hook("pre", "gh api graphql -F query=@missing.graphql"))
+    assert "can't read" in denied(e.hook("pre", "gh api graphql --input -"))
+    assert e.hook("pre", "gh api graphql -F query=@q.graphql") is None
+    assert "GH_TOKEN=$(" in updated(e.hook("pre", "gh api graphql -F query=@c.graphql"))
+
+
+@pytest.mark.parametrize("command", [
+    "gh api -X PATCH repos/acme/widgets/git/refs/heads/main -f sha=abc",
+    "gh api -X DELETE repos/acme/widgets/git/refs/heads/master",
+    "gh api -X PUT repos/acme/widgets/contents/x.txt -f message=m -f content=eA==",
+    "gh api -X PUT repos/acme/widgets/contents/x.txt -f message=m -f branch=main",
+])
+def test_api_writes_to_the_default_branch_are_refused(e, command):
+    assert "default branch" in denied(e.hook("pre", command))
+
+
+def test_api_writes_to_a_feature_branch_get_the_token(e):
+    command = "gh api -X PUT repos/acme/widgets/contents/x.txt -f message=m -f branch=feature"
+    assert "GH_TOKEN=$(" in updated(e.hook("pre", command))
+    command = "gh api -X PATCH repos/acme/widgets/git/refs/heads/feature -f sha=abc"
+    assert "GH_TOKEN=$(" in updated(e.hook("pre", command))
 
 
 # --- the token cache ------------------------------------------------------------
@@ -643,11 +737,12 @@ def test_gh_bot_runs_gh_with_the_bot_token(e, fake_gh):
     ["pr", "merge", "5"],
     ["-R", "acme/widgets", "pr", "merge", "5"],
     ["api", "-X", "PUT", "repos/acme/widgets/pulls/5/merge"],
+    ["api", "-X", "PATCH", "repos/acme/widgets/git/refs/heads/main", "-f", "sha=abc"],
 ])
 def test_gh_bot_refuses_to_merge(e, fake_gh, args):
     record, env = fake_gh
     result = e.run([str(e.project / GH_BOT_REL), *args], extra_env=env)
-    assert result.returncode == 1 and "refusing to merge" in result.stderr
+    assert result.returncode == 1 and "refusing" in result.stderr
     assert not record.exists()
 
 

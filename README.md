@@ -103,8 +103,10 @@ call would:
   `bash <(wget ...)`);
 - send `DROP DATABASE`, `DROP TABLE`, `TRUNCATE` or a `DELETE` with no `WHERE`
   to `psql`, `mysql` or `sqlite3`;
-- write inside `.git/`, or change the guardrails and Claude Code settings
-  themselves.
+- write inside `.git/`, or change the guardrails, the Claude Code settings or
+  the bot identity config themselves;
+- read the [bot identity](#bot-identity)'s token from its cache or print it
+  with `bot_identity.py token`.
 
 Bash commands are split the way a shell would split them, so the checks also
 see commands joined with newlines, `&&`, `||`, `;` or `|`, inside `$( )`,
@@ -147,7 +149,7 @@ The hooks in `.claude/hooks/bot_identity.py` work like this:
   token. If there's no token, or the push would use your own credentials
   (an SSH host alias, say), the call is denied. The token never appears in
   the command or in any output.
-- Merges are refused, here as in the guardrails.
+- Merges, and API writes straight to the default branch, are refused.
 
 `.claude/hooks/gh-bot` runs `gh` as the bot without relying on the hook,
 and refuses to run if it can't. See the setup doc for the limits: the hook

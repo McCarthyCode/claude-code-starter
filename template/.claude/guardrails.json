@@ -47,7 +47,8 @@
         ".pgpass",
         ".git-credentials",
         "*/.aws/credentials",
-        "*/.ssh/*"
+        "*/.ssh/*",
+        "*/claude-code-starter/bot-identity/*"
       ],
       "allow": [
         ".env.example",
@@ -106,6 +107,12 @@
         "/.claude/settings.json",
         "/.claude/settings.local.json"
       ]
+    },
+    {
+      "id": "bot-identity-token",
+      "check": "command_regex",
+      "description": "The agent doesn't print a GitHub token itself: not the bot's (the bot identity hook and gh-bot hand it to git and gh), and not yours (gh auth token).",
+      "pattern": "bot_identity\\.py['\"]?\\s+(token|credential)\\b|^gh auth token\\b"
     },
     {
       "id": "example-no-npm-publish",
