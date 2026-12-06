@@ -156,6 +156,28 @@ The hooks in `.claude/hooks/bot_identity.py` work like this:
 and refuses to run if it can't. See the setup doc for the limits: the hook
 sees only the commands in the Bash call, not what a script runs.
 
+## Commands and skills
+
+The starter adds three slash commands and one example skill, under
+`.claude/skills/`:
+
+- **`/pr`** branches off the default branch if you're on it, commits, pushes
+  and opens a pull request as your bot, with a runbook if your repo uses
+  them. Without a working [bot identity](#bot-identity) it stops before
+  committing and says why; it never opens the PR under your own account, and
+  never merges.
+- **`/runbook`** writes `docs/runbooks/NNN.md` for the current PR: what
+  changed, how to verify it, how to roll it back.
+- **`/review`** reviews the current branch or a PR against your `CLAUDE.md`
+  rules and for bugs, and reports numbered findings or `no findings @ <sha>`.
+  It's read-only.
+- **`guardrail-blocked`**, a skill Claude uses on its own when a guardrail
+  denies a call: explain the block and offer a safe alternative, instead of
+  retrying around it.
+
+Runbooks and PR labels are optional: the commands follow the "Pull requests"
+section of your `CLAUDE.md`. See [docs/commands.md](docs/commands.md).
+
 ## Supported platforms
 
 - **Linux** and **macOS** are supported. CI tests every change on Ubuntu and
@@ -177,14 +199,14 @@ template/            what install.sh copies into your repo
     guardrails.json  the guardrail rules, yours to tune
     bot-identity.example.json  copy to bot-identity.local.json for the bot
     hooks/           guardrails.py, bot_identity.py, gh-bot
+    skills/          /pr, /runbook, /review and guardrail-blocked
 install.sh           ./install.sh [--force] /path/to/repo
 tests/               pytest suite, including an end-to-end install test
 docs/                guides for using and maintaining the starter
 .github/workflows/   CI and release automation
 ```
 
-Planned, and not here yet: the slash commands and skills, and the
-walkthrough.
+Planned, and not here yet: the walkthrough.
 
 ## How releases work
 
@@ -202,7 +224,8 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/):
 Here the "API" is what your repo depends on once the starter is installed:
 
 - the files `install.sh` installs and where they land (`CLAUDE.md`,
-  `.claude/settings.json`, `.claude/guardrails.json`, `.claude/hooks/`);
+  `.claude/settings.json`, `.claude/guardrails.json`, `.claude/hooks/`,
+  `.claude/skills/`), and the names of the commands and skills;
 - the `guardrails.json` format (see [docs/guardrails.md](docs/guardrails.md));
 - the hook registrations and permission rules in `.claude/settings.json`;
 - `install.sh`'s command line and flags (`--force`);

@@ -11,6 +11,7 @@
 #
 #     template/CLAUDE.md              ->  /path/to/repo/CLAUDE.md
 #     template/.claude/settings.json  ->  /path/to/repo/.claude/settings.json
+#     template/.claude/skills/pr/SKILL.md  ->  /path/to/repo/.claude/skills/pr/SKILL.md
 #
 #   Hook scripts (anything under .claude/hooks/) are made executable.
 #
