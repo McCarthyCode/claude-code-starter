@@ -19,7 +19,9 @@ installed into another repo with one command (`install.sh`).
   associative arrays) and on BSD tools.
 - `installer/merge.py`: merges `.claude/settings.json` and
   `.claude/.gitignore` into a repo that already has them; `install.sh` runs
-  it. Standard library only, like `template/`.
+  it. Standard library only, like `template/`. When a hook group in
+  `template/.claude/settings.json` changes, add the old group to
+  `installer/previous-hooks.json` (see `docs/maintaining.md`).
 - Python: 3.11 (the oldest maintained release) through 3.15, standard
   library only in anything under `template/` and `installer/`.
   `requires-python` in `pyproject.toml` and the CI test matrix record the

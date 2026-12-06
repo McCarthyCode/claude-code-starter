@@ -24,7 +24,8 @@ In scope:
   hook. See [Guardrails](README.md#guardrails) for what the rules cover.
 - **The installer.** `install.sh` (and `installer/merge.py`, which it runs)
   doing something unsafe in the target repo, such as:
-  - overwriting a file without `--force`, or writing outside the target. It
+  - overwriting a file without `--force`, replacing an existing `CLAUDE.md`
+    at all, or writing outside the target (a hard link included). It
     refuses to write through a symlinked destination, even with `--force`,
     so a way to make it do so is in scope;
   - a merge into an existing `.claude/settings.json` that drops or weakens

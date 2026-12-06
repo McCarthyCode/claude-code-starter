@@ -32,7 +32,13 @@
 #     nothing twice. If the merge can't be done safely (your settings.json
 #     isn't valid JSON, or a key holds an object where the starter has a
 #     list), the install is refused, even with --force. installer/merge.py
-#     does the merging; its comments give the exact rules.
+#     does the merging; its comments give the exact rules. The merged file
+#     replaces yours by a rename, keeping its permissions, so a hard link
+#     from it to a file outside the repo is never written through.
+#   - CLAUDE.md is yours once it exists: the installer never replaces it,
+#     even with --force, and says so ("kept"). Compare it with the
+#     starter's template/CLAUDE.md to pick up new guidance from a newer
+#     release.
 #   - Any other file that exists but differs from the template is a
 #     "conflict". If there are any conflicts, the script lists them all and
 #     exits without changing anything, so a refused install never leaves a
@@ -47,11 +53,14 @@
 #
 # Upgrading
 #   Run a newer starter's install.sh over an older install. The merged files
-#   merge, and the starter's own hook registrations are replaced by the new
-#   ones rather than doubled. Every other file the new release changed shows
-#   up as a conflict, as do files you edited yourself, such as CLAUDE.md and
+#   merge: hook registrations an older release made (as listed in
+#   installer/previous-hooks.json) are replaced by the new ones rather than
+#   doubled, and one you changed yourself is kept as yours. Every other file
+#   the new release changed shows
+#   up as a conflict, as does any you edited yourself, such as
 #   .claude/guardrails.json. Commit first, re-run with --force, then use
-#   git diff to put back your own changes to those files.
+#   git diff to put back your own changes to those files. Your CLAUDE.md is
+#   kept either way.
 #
 # Prerequisites
 #   python3 3.11 or newer is required: the hooks and the merge need it. A
@@ -242,13 +251,16 @@ fi
 #                merged file that already has everything the starter adds
 #      merge     a merged file the starter adds to; the merged result waits
 #                in $work until section 8
+#      keep      CLAUDE.md, when you already have one that differs: it's
+#                yours, and never replaced, even with --force
 #      conflict  any other file that differs (replaced only with --force)
 #    A directory where the template has a file can't be fixed by --force.
 #    The merges are computed into a temporary folder outside the target, so
 #    a dry run writes nothing in it either.
 # ---------------------------------------------------------------------------
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+tmp=""
+trap 'rm -rf "$work"; if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
 
 actions=()
 notes=()
@@ -266,6 +278,9 @@ for rel in "${files[@]}"; do
   if [ -e "$dest" ]; then
     if cmp -s "$template/$rel" "$dest"; then
       action=skip
+    elif [ "$rel" = CLAUDE.md ]; then
+      action=keep
+      note="yours, kept even with --force; compare it with $template/CLAUDE.md for new guidance"
     else
       case $rel in
         .claude/settings.json) kind=settings ;;
@@ -296,6 +311,19 @@ for rel in "${files[@]}"; do
   i=$((i + 1))
 done
 
+# A root .gitignore that ignores .claude/ or CLAUDE.md would keep the install
+# out of git. Warn (in a dry run too), but don't change it: it's yours. This
+# catches the usual ways of writing it, not every pattern git understands.
+if [ -f "$target/.gitignore" ]; then
+  ignored=$(sed 's/[[:space:]]*$//' "$target/.gitignore" \
+    | grep -xE '(\*\*/)?/?(\.claude(/|/\*|/\*\*|\*)?|CLAUDE(\.md|\*)|\*\.md)' || true)
+  if [ -n "$ignored" ]; then
+    echo "warning: your .gitignore ignores the installed files, so they won't be committed:" >&2
+    printf '%s\n' "$ignored" | sed 's/^/  /' >&2
+    echo "Remove those lines to share the setup with everyone who works on the repo." >&2
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 # 7. Report the plan and stop if anything is refused. A dry run prints every
 #    file's action; a real run prints only what it changes, in section 8.
@@ -308,7 +336,8 @@ if [ "$dry_run" -eq 1 ]; then
     note=${notes[$i]}
     if [ "$action" = conflict ] && [ "$force" -eq 1 ]; then action=replace; fi
     case $action in
-      skip) note="already up to date" ;;
+      skip)
+        if [ -n "$note" ]; then note="nothing to add; $note"; else note="already up to date"; fi ;;
       conflict) note="exists and differs; needs --force" ;;
       replace) note="exists and differs; --force replaces it" ;;
     esac
@@ -350,6 +379,7 @@ fi
 #    files get the merged result.
 # ---------------------------------------------------------------------------
 created=0
+kept=0
 merged=0
 replaced=0
 unchanged=0
@@ -362,13 +392,26 @@ for rel in "${files[@]}"; do
   result="$work/$i"
   i=$((i + 1))
   case $action in
+    keep)
+      echo "  kept      $rel ($note)"
+      kept=$((kept + 1))
+      continue ;;
     skip)
+      # A merged file can be left as it is and still have something to say,
+      # such as a hook registration of yours that was kept.
+      if [ -n "$note" ]; then echo "  skipped   $rel (nothing to add; $note)"; fi
       unchanged=$((unchanged + 1))
       continue ;;
     merge)
-      # Write into the existing file, so it keeps its permissions. (Section
-      # 5 refused symlinks, so this can't write anywhere else.)
-      cat "$result" > "$dest"
+      # Write the merged result to a new file next to the old one, then
+      # rename it over the old one. Writing into the old file instead would
+      # also rewrite any file it's hard-linked to, which can be outside the
+      # repo; the rename only replaces the name in the repo. cp -p first
+      # gives the new file the old one's permissions.
+      tmp=$(mktemp "$(dirname "$dest")/.install-merge.XXXXXX")
+      cp -p "$dest" "$tmp"
+      cat "$result" > "$tmp"
+      mv -f "$tmp" "$dest"
       echo "  merged    $rel ($note)"
       merged=$((merged + 1))
       continue ;;
@@ -402,26 +445,19 @@ for rel in "${files[@]}"; do
   esac
 done
 
-echo "Installed into $target: $created created, $merged merged, $replaced replaced, $unchanged already up to date."
+echo "Installed into $target: $created created, $merged merged, $replaced replaced, $kept kept as yours, $unchanged already up to date."
 
 # ---------------------------------------------------------------------------
-# 10. Warn if the repo's own .gitignore would keep the installed files out of
-#     git, then print what to do next.
+# 10. Print what to do next.
 # ---------------------------------------------------------------------------
-if [ -f "$target/.gitignore" ]; then
-  ignored=$(sed 's/[[:space:]]*$//' "$target/.gitignore" | grep -xE '/?\.claude(/|/\*)?|/?CLAUDE\.md' || true)
-  if [ -n "$ignored" ]; then
-    echo "warning: your .gitignore ignores the installed files, so they won't be committed:" >&2
-    printf '%s\n' "$ignored" | sed 's/^/  /' >&2
-    echo "Remove those lines to share the setup with everyone who works on the repo." >&2
-  fi
-fi
 
 cat <<EOF
 
 Next steps:
   1. Fill in CLAUDE.md: replace each TODO with what's true for your repo,
-     or ask Claude Code to draft it and review what it writes.
+     or ask Claude Code to draft it and review what it writes. If you
+     already had one, it was kept: compare it with the starter's
+     template/CLAUDE.md and copy over what you want.
   2. Start Claude Code in the repo, or restart it if it's already running
      there, so it loads the hooks. Run /hooks to see them.
   3. Optional: set up the bot identity, so the agent's commits and pull

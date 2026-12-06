@@ -91,17 +91,24 @@ and the same with `python:3.15`.
 - **A new file in `template/`** is installed by the next release. Most files
   are copied, and on an upgrade any file that differs from the buyer's copy
   is a conflict until they pass `--force`, so prefer adding files to editing
-  ones buyers are likely to change (`CLAUDE.md`, `guardrails.json`).
+  ones buyers are likely to change, such as `guardrails.json`.
+- **`template/CLAUDE.md`** only reaches new installs: an existing
+  `CLAUDE.md` is the buyer's and is never replaced, even with `--force`.
+  The installer points them at the template to compare, so call out new
+  guidance in the release notes (the PR title and runbook).
 - **`template/.claude/settings.json`** is merged, never copied over an
   existing one. Lists such as `permissions.deny` get missing entries
-  appended; a value the buyer already set is kept. The installer recognises
-  the starter's own hook registrations by their `command`, and replaces an
-  older registration with the new one on upgrade. So **don't change a hook's
-  `command` string lightly**: buyers upgrading from an older release would
-  keep the old registration as well as getting the new one. Changing the
-  matcher, timeout or other fields is fine. A permission rule removed from
-  the template also stays in upgraded repos; that's harmless for a deny rule,
-  but say so in the runbook.
+  appended; a value the buyer already set is kept. Hook registrations go a
+  group (matcher plus hooks) at a time. A group exactly as the template has
+  it is left alone. A group exactly as an older release had it is replaced
+  by the new one, but only if it's listed in `installer/previous-hooks.json`.
+  Any other group that runs one of the same commands is the buyer's own
+  version, and is kept. So **when you change a hook group in the template
+  (its matcher, timeout, command or anything else), add the old group to
+  `installer/previous-hooks.json`** under its event. Otherwise upgraded repos
+  keep the old group, and with a changed command they run both. A permission
+  rule removed from the template also stays in upgraded repos; that's
+  harmless for a deny rule, but say so in the runbook.
 - **A new merged file** needs a case in `install.sh` (section 6) and in
   `installer/merge.py`, and tests.
 - **A guardrail rule**: see [guardrails.md](guardrails.md). Every rule needs

@@ -79,24 +79,62 @@ def test_second_run_is_a_no_op(repo, home):
     assert "0 created, 0 merged, 0 replaced" in result.stdout
 
 
+RULES = Path(".claude") / "guardrails.json"
+
+
 def test_existing_file_is_not_overwritten_without_force(repo, home):
-    (repo / "CLAUDE.md").write_text("my own instructions\n")
+    (repo / ".claude").mkdir()
+    (repo / RULES).write_text("{}\n")
     result = run_install(repo, home=home)
     assert result.returncode != 0
-    assert "CLAUDE.md" in result.stderr
+    assert ".claude/guardrails.json" in result.stderr
     assert "--force" in result.stderr
-    assert (repo / "CLAUDE.md").read_text() == "my own instructions\n"
+    assert (repo / RULES).read_text() == "{}\n"
     # A refused install copies nothing at all.
     for rel in template_files():
-        if rel != Path("CLAUDE.md"):
+        if rel != RULES:
             assert not (repo / rel).exists(), f"{rel} was copied despite the conflict"
 
 
 def test_force_overwrites_existing_file(repo, home):
-    (repo / "CLAUDE.md").write_text("my own instructions\n")
+    (repo / ".claude").mkdir()
+    (repo / RULES).write_text("{}\n")
     result = run_install("--force", repo, home=home)
     assert result.returncode == 0, result.stderr
-    assert (repo / "CLAUDE.md").read_bytes() == (TEMPLATE / "CLAUDE.md").read_bytes()
+    assert "replaced  .claude/guardrails.json" in result.stdout
+    assert (repo / RULES).read_bytes() == (TEMPLATE / RULES).read_bytes()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_existing_claude_md_is_kept(repo, home, force):
+    """CLAUDE.md is the user's once it exists: never a conflict, never
+    replaced, even with --force, and the output says so."""
+    (repo / "CLAUDE.md").write_text("my own instructions\n")
+    args = ["--force", repo] if force else [repo]
+    result = run_install(*args, home=home)
+    assert result.returncode == 0, result.stderr
+    assert (repo / "CLAUDE.md").read_text() == "my own instructions\n"
+    assert "kept      CLAUDE.md (yours, kept even with --force" in result.stdout
+    assert f"{TEMPLATE / 'CLAUDE.md'} for new guidance" in result.stdout
+    assert "1 kept as yours" in result.stdout
+    # Everything else was installed.
+    for rel in template_files():
+        if rel != Path("CLAUDE.md"):
+            assert (repo / rel).read_bytes() == (TEMPLATE / rel).read_bytes()
+
+
+def test_filled_in_claude_md_doesnt_block_a_rerun(repo, home):
+    assert run_install(repo, home=home).returncode == 0
+    with (repo / "CLAUDE.md").open("a") as f:
+        f.write("\n## Project\n\nMine now.\n")
+    mine = (repo / "CLAUDE.md").read_bytes()
+    result = run_install(repo, home=home)
+    assert result.returncode == 0, result.stderr
+    assert "0 created, 0 merged, 0 replaced, 1 kept as yours" in result.stdout
+    dry = run_install("--dry-run", "--force", repo, home=home)
+    assert dry.returncode == 0, dry.stderr
+    assert "keep      CLAUDE.md (yours, kept even with --force" in dry.stdout
+    assert (repo / "CLAUDE.md").read_bytes() == mine
 
 
 def snapshot(path):
@@ -393,10 +431,25 @@ def test_unsafe_settings_merge_is_refused(repo, home, content, reason, force):
     assert snapshot(repo) == before
 
 
+def copy_starter(dest):
+    """A copy of this starter, to run install.sh from a modified one."""
+    shutil.copytree(TEMPLATE, dest / "template")
+    shutil.copytree(ROOT / "installer", dest / "installer")
+    shutil.copy2(INSTALL, dest / "install.sh")
+    return dest
+
+
+def run_starter(starter, *args, home):
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "LC_ALL": "C"}
+    return subprocess.run(["bash", str(starter / "install.sh"), *map(str, args)],
+                          capture_output=True, text=True, env=env, check=False)
+
+
 def test_upgrade_over_an_older_install(repo, home, tmp_path):
     """An older starter installs; a newer one runs over it. Merged files
-    merge (the old hook registration is replaced, not doubled), and a hook
-    the new release changed is a conflict until --force."""
+    merge (the old hook registrations, listed in the new starter's
+    previous-hooks.json, are replaced rather than doubled), and a hook
+    script the new release changed is a conflict until --force."""
     old = tmp_path / "old-starter"
     shutil.copytree(TEMPLATE, old / "template")
     shutil.copytree(ROOT / "installer", old / "installer")
@@ -420,14 +473,21 @@ def test_upgrade_over_an_older_install(repo, home, tmp_path):
     data["permissions"]["allow"].append("Bash(make test)")
     write_settings(repo, data, indent=2)
 
-    result = run_install(repo, home=home)
+    # The new release knows the old release's hook groups.
+    new = copy_starter(tmp_path / "new-starter")
+    previous = json.loads((new / "installer" / "previous-hooks.json").read_text())
+    previous["PreToolUse"] = old_settings["hooks"]["PreToolUse"]
+    (new / "installer" / "previous-hooks.json").write_text(json.dumps(previous))
+
+    result = run_starter(new, repo, home=home)
     assert result.returncode == 1
     assert ".claude/hooks/guardrails.py" in result.stderr
     assert "--force" in result.stderr
 
-    result = run_install("--force", repo, home=home)
+    result = run_starter(new, "--force", repo, home=home)
     assert result.returncode == 0, result.stderr
     assert "replaced  .claude/hooks/guardrails.py" in result.stdout
+    assert "updates 2 hook registrations from an older release" in result.stdout
     assert (repo / guard).read_bytes() == (TEMPLATE / guard).read_bytes()
     merged = json.loads((repo / SETTINGS).read_text())
     ours = template_settings()
@@ -439,9 +499,63 @@ def test_upgrade_over_an_older_install(repo, home, tmp_path):
     assert "something-old" in gitignore
     assert "bot-identity.local.json" in gitignore
     # And it's idempotent from here.
-    again = run_install(repo, home=home)
+    again = run_starter(new, repo, home=home)
     assert again.returncode == 0, again.stderr
     assert "0 created, 0 merged, 0 replaced" in again.stdout
+
+
+def test_rerun_keeps_a_starter_hook_the_user_changed(repo, home):
+    """A hook group of the starter's that the user tightened (a wider
+    matcher, a longer timeout) isn't put back the way the starter had it."""
+    assert run_install(repo, home=home).returncode == 0
+    data = json.loads((repo / SETTINGS).read_text())
+    guard = data["hooks"]["PreToolUse"][0]
+    assert "guardrails.py" in guard["hooks"][0]["command"]
+    guard["matcher"] = "Bash|Read|Grep|Edit|Write|NotebookEdit|Glob|WebFetch"
+    guard["hooks"][0]["timeout"] = 60
+    write_settings(repo, data, indent=2)
+    before = (repo / SETTINGS).read_bytes()
+    for args in ([repo], ["--force", repo], ["--dry-run", repo]):
+        result = run_install(*args, home=home)
+        assert result.returncode == 0, result.stderr
+        assert (repo / SETTINGS).read_bytes() == before
+        assert "nothing to add; keeps your version of the hook registration for" in result.stdout
+        assert "guardrails.py" in result.stdout
+    # Only the starter's groups are replaced on upgrade, not one the user
+    # changed: the merged file still has exactly one guardrails hook.
+    merged = json.loads((repo / SETTINGS).read_text())
+    commands = all_hook_commands(merged, "PreToolUse")
+    assert sum("guardrails.py" in c for c in commands) == 1
+
+
+def test_previous_hooks_file_is_valid():
+    """previous-hooks.json lists only groups the template no longer has."""
+    data = json.loads((ROOT / "installer" / "previous-hooks.json").read_text())
+    ours = template_settings()["hooks"]
+    for event, groups in data.items():
+        if event.startswith("_"):
+            continue
+        assert isinstance(groups, list), event
+        for group in groups:
+            assert group not in ours.get(event, []), group
+
+
+@pytest.mark.parametrize("name", ["settings.json", ".gitignore"])
+def test_merge_never_writes_through_a_hard_link(repo, home, tmp_path, name):
+    """A merged file that's a hard link to a file outside the repo gets
+    replaced in the repo; the outside file is left alone."""
+    outside = tmp_path / "outside"
+    content = '{"outside": true}\n' if name == "settings.json" else "outside\n"
+    outside.write_text(content)
+    (repo / ".claude").mkdir()
+    os.link(outside, repo / ".claude" / name)
+    result = run_install(repo, home=home)
+    assert result.returncode == 0, result.stderr
+    assert f"merged    .claude/{name}" in result.stdout
+    assert outside.read_text() == content
+    assert (repo / ".claude" / name).read_text() != content
+    assert not (repo / ".claude" / name).samefile(outside)
+    assert not list((repo / ".claude").glob(".install-merge.*"))
 
 
 def test_gitignore_merge_appends_missing_patterns_once(repo, home):
@@ -468,10 +582,15 @@ def test_gitignore_with_every_pattern_is_left_alone(repo, home):
     assert (repo / GITIGNORE).read_text() == "bot-identity.local.json\nother\n"
 
 
-@pytest.mark.parametrize("line", [".claude/", "/.claude", ".claude", "CLAUDE.md", ".claude/*"])
-def test_warns_when_root_gitignore_hides_the_install(repo, home, line):
+@pytest.mark.parametrize("line", [
+    ".claude/", "/.claude", ".claude", "CLAUDE.md", "/CLAUDE.md", ".claude/*",
+    ".claude/**", ".claude*", "**/.claude/", "CLAUDE*", "*.md",
+])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_warns_when_root_gitignore_hides_the_install(repo, home, line, dry_run):
     (repo / ".gitignore").write_text(f"node_modules/\n{line}\n")
-    result = run_install(repo, home=home)
+    args = ["--dry-run", repo] if dry_run else [repo]
+    result = run_install(*args, home=home)
     assert result.returncode == 0, result.stderr
     assert "your .gitignore ignores the installed files" in result.stderr
     assert f"  {line}" in result.stderr
@@ -504,21 +623,25 @@ def test_dry_run_reports_each_action(repo, home):
     write_settings(repo, buyer_settings())
     (repo / GITIGNORE).write_text(
         (TEMPLATE / GITIGNORE).read_text())  # identical: skipped
+    (repo / RULES).write_text("{}\n")
     (repo / "CLAUDE.md").write_text("mine\n")
     before = snapshot(repo)
     result = run_install("--dry-run", repo, home=home)
-    # Would refuse: CLAUDE.md conflicts, and there's no --force.
+    # Would refuse: guardrails.json conflicts, and there's no --force.
     assert result.returncode == 1
     assert "merge     .claude/settings.json (adds " in result.stdout
     assert "skip      .claude/.gitignore (already up to date)" in result.stdout
-    assert "conflict  CLAUDE.md (exists and differs; needs --force)" in result.stdout
-    assert "create    .claude/guardrails.json" in result.stdout
-    assert "CLAUDE.md" in result.stderr and "--force" in result.stderr
+    assert "conflict  .claude/guardrails.json (exists and differs; needs --force)" in result.stdout
+    assert "keep      CLAUDE.md (yours, kept even with --force" in result.stdout
+    assert "create    .claude/hooks/guardrails.py" in result.stdout
+    assert ".claude/guardrails.json" in result.stderr and "--force" in result.stderr
+    assert "CLAUDE.md" not in result.stderr
     assert snapshot(repo) == before
 
     result = run_install("--dry-run", "--force", repo, home=home)
     assert result.returncode == 0, result.stderr
-    assert "replace   CLAUDE.md (exists and differs; --force replaces it)" in result.stdout
+    assert "replace   .claude/guardrails.json (exists and differs; --force replaces it)" in result.stdout
+    assert "keep      CLAUDE.md" in result.stdout
     assert snapshot(repo) == before
 
 

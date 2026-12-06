@@ -7,7 +7,8 @@ install.sh runs this for the files it merges rather than copies:
 
 TEMPLATE is the starter's version, DEST the user's existing file, which this
 script only reads. If the starter has something to add, the merged result is
-written to OUT and a one-line summary of the change is printed.
+written to OUT. A one-line summary of the change, or of what was kept as the
+user had it, is printed.
 
 Exit codes
   0  merged: OUT holds the new file
@@ -19,6 +20,7 @@ Standard library only, Python 3.11 or newer.
 
 import copy
 import json
+import os
 import sys
 
 UNCHANGED = 3
@@ -73,17 +75,22 @@ class SettingsMerge:
       entries that are missing, appended in the starter's order.
     - A plain value the user already set (a string, number or boolean) is
       kept, even if the starter's differs.
-    - Hook registrations: an event's group (matcher plus hooks) that is
-      already there, exactly, is left alone. Otherwise any hook of the user's
-      with the same command as one in the starter's group is taken out (it's
-      the starter's own hook, from an older install) and the starter's group
-      is appended. So a rerun adds nothing, and an upgrade replaces the
-      starter's old registrations instead of running both.
+    - Hook registrations, one group (matcher plus hooks) at a time:
+      - already there, exactly: left alone, so a rerun adds nothing;
+      - a group exactly as an older release of the starter registered it
+        (listed in previous-hooks.json, next to this file): replaced in
+        place by the new one, so an upgrade doesn't run the hook twice;
+      - any other group of the user's that runs one of the same commands:
+        the user changed the starter's registration (a wider matcher, a
+        longer timeout), so theirs is kept and the summary says so;
+      - otherwise the starter's group is appended.
     - An object where the starter has a list, or the other way round, can't
       be merged: the whole merge is refused.
     """
 
-    def __init__(self):
+    def __init__(self, previous_hooks):
+        self.previous_hooks = previous_hooks
+        self.hooks_kept = []
         self.permission_rules = 0
         self.hooks_added = 0
         self.hooks_updated = 0
@@ -142,15 +149,23 @@ class SettingsMerge:
                 raise Refuse(
                     f"`hooks.{event}` is {a(existing)} in your settings.json, "
                     f"but a list in the starter's, so they can't be merged")
+            previous = self.previous_hooks.get(event, [])
             for group in groups:
                 if group in existing:
                     continue
-                commands = {h.get("command") for h in group.get("hooks", [])}
-                if remove_commands(existing, commands):
-                    self.hooks_updated += len(group.get("hooks", []))
-                else:
-                    self.hooks_added += len(group.get("hooks", []))
+                n = len(group.get("hooks", []))
+                old = next((i for i, g in enumerate(existing)
+                            if g in previous and same_commands(g, group)), None)
+                if old is not None:
+                    existing[old] = copy.deepcopy(group)
+                    self.hooks_updated += n
+                    continue
+                commands = commands_of(group)
+                if any(commands & commands_of(g) for g in existing):
+                    self.hooks_kept.extend(sorted(c for c in commands if c))
+                    continue
                 existing.append(copy.deepcopy(group))
+                self.hooks_added += n
 
     def summary(self):
         parts = []
@@ -163,29 +178,36 @@ class SettingsMerge:
         text = "adds " + " and ".join(parts) if parts else ""
         if self.hooks_updated:
             text += ("; " if text else "") + "updates " + plural(
-                self.hooks_updated, "of the starter's hook registration")
+                self.hooks_updated, "hook registration") + " from an older release"
+        if self.hooks_kept:
+            text += ("; " if text else "") + "keeps your version of the hook registration for " + ", ".join(
+                f"`{c}`" for c in self.hooks_kept)
         if self.kept:
             text += ("; " if text else "") + "keeps your value for " + ", ".join(
                 f"`{p}`" for p in self.kept)
         return text
 
 
-def remove_commands(groups, commands):
-    """Take every hook whose command is in commands out of groups, dropping
-    groups left empty. Returns whether anything was taken out."""
-    removed = False
-    for group in list(groups):
-        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-            continue
-        kept = [h for h in group["hooks"]
-                if not (isinstance(h, dict) and h.get("command") in commands)]
-        if len(kept) != len(group["hooks"]):
-            removed = True
-            if kept:
-                group["hooks"] = kept
-            else:
-                groups.remove(group)
-    return removed
+def commands_of(group):
+    """The commands a hook group runs."""
+    if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+        return set()
+    return {h.get("command") for h in group["hooks"] if isinstance(h, dict)} - {None}
+
+
+def same_commands(a, b):
+    return commands_of(a) == commands_of(b)
+
+
+def load_previous_hooks():
+    """Hook groups older releases of the starter registered, by event."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "previous-hooks.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Refuse(f"the starter's installer/previous-hooks.json can't be read: {e}") from None
+    return {event: groups for event, groups in data.items() if not event.startswith("_")}
 
 
 def count_leaves(value):
@@ -203,13 +225,13 @@ def plural(n, noun):
 def merge_settings(template, dest, out):
     ours = load_settings(template, "the starter's settings.json")
     theirs = load_settings(dest, "your .claude/settings.json")
-    m = SettingsMerge()
+    m = SettingsMerge(load_previous_hooks())
     merged = m.merge(ours, theirs)
     if merged == theirs:
-        return None
+        return False, m.summary()
     with open(out, "w", encoding="utf-8") as f:
         f.write(json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
-    return m.summary()
+    return True, m.summary()
 
 
 # ---------------------------------------------------------------------------
@@ -238,14 +260,14 @@ def merge_gitignore(template, dest, out):
                 added += 1
             comments = []
     if not added:
-        return None
+        return False, ""
     if text and not text.endswith("\n"):
         text += "\n"
     if text.strip():
         text += "\n"
     with open(out, "w", encoding="utf-8") as f:
         f.write(text + "\n".join(block) + "\n")
-    return "adds " + plural(added, "pattern")
+    return True, "adds " + plural(added, "pattern")
 
 
 def main(argv):
@@ -255,17 +277,16 @@ def main(argv):
     _, what, template, dest, out = argv
     merge = merge_settings if what == "settings" else merge_gitignore
     try:
-        summary = merge(template, dest, out)
+        changed, summary = merge(template, dest, out)
     except Refuse as e:
         print(e, file=sys.stderr)
         return 1
     except OSError as e:
         print(f"can't read or write: {e}", file=sys.stderr)
         return 1
-    if summary is None:
-        return UNCHANGED
-    print(summary)
-    return 0
+    if summary:
+        print(summary)
+    return 0 if changed else UNCHANGED
 
 
 if __name__ == "__main__":

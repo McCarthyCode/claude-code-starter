@@ -43,9 +43,18 @@ with it:
 - **merge**: you already have `.claude/settings.json` or `.claude/.gitignore`.
   Your entries stay, and the starter's missing ones are added. The note in
   brackets says what would be added.
-- **skip**: already up to date.
+- **skip**: already up to date, or a merged file with nothing to add.
+- **keep**: you already have a `CLAUDE.md`. It's yours, and it's never
+  replaced, even with `--force`. The note names the starter's
+  `template/CLAUDE.md`: compare the two and copy over what you want, such as
+  its "Pull requests" and "Never" sections, which the commands rely on.
 - **conflict**: you have a file at that path that differs from the starter's,
-  usually your own `CLAUDE.md`. The install refuses until you decide.
+  such as a `.claude/guardrails.json` of your own. The install refuses until
+  you decide.
+- **replace**: a conflict, when you pass `--force` too: the starter's
+  version would replace yours.
+- **refuse**: your `.claude/settings.json` can't be merged safely, and the
+  note says why. The install refuses, even with `--force`.
 
 If the list looks right, run it for real:
 
@@ -204,11 +213,14 @@ cd claude-code-starter && git pull && cd ..
 
 `.claude/settings.json` and `.claude/.gitignore` merge as before: the new
 release's permission rules and patterns are added, and its hook
-registrations replace the old ones rather than running twice. Any other file
-the new release changed shows up as a conflict, and so does any file you
-changed yourself, such as `CLAUDE.md` and `.claude/guardrails.json`. Commit
-first, re-run with `--force`, then use `git diff` to put your own changes to
-those files back. Restart Claude Code afterwards.
+registrations replace an older release's rather than running twice. A hook
+registration you changed yourself, such as a wider matcher, is kept as
+yours, and the installer says so. Your `CLAUDE.md` is kept as it is; compare
+it with the new `template/CLAUDE.md` for guidance worth copying. Any other
+file the new release changed shows up as a conflict, and so does any file you
+changed yourself, such as `.claude/guardrails.json`. Commit first, re-run
+with `--force`, then use `git diff` to put your own changes to those files
+back. Restart Claude Code afterwards.
 
 ## Removing it
 

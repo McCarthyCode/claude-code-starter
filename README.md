@@ -55,11 +55,15 @@ What the installer does, whichever way you run it:
 - **Merges** `.claude/settings.json` and `.claude/.gitignore` if you already
   have them: your permissions, hooks and other settings stay, and the
   starter's missing permission rules, hook registrations and ignore patterns
-  are added, once. If your `settings.json` can't be merged safely (it isn't
+  are added, once. A starter hook registration you changed is kept as
+  yours. If your `settings.json` can't be merged safely (it isn't
   valid JSON, say), it refuses and says why.
+- **Keeps your `CLAUDE.md`** if you already have one, even with `--force`,
+  and says so. Compare it with the starter's `template/CLAUDE.md` to pick up
+  its guidance.
 - **Refuses** to overwrite any other file you already have that differs,
-  such as your own `CLAUDE.md`, and lists them all without changing
-  anything. Re-run with `--force` to replace them.
+  such as a `.claude/guardrails.json` you tuned, and lists them all without
+  changing anything. Re-run with `--force` to replace them.
 - **Writes only inside your repo.** If a folder or file it would write to
   there (such as `.claude/`) is a symlink, it refuses and changes nothing,
   even with `--force`. It runs no git commands and makes no network calls.
@@ -228,7 +232,8 @@ template/            what install.sh copies into your repo
     hooks/           guardrails.py, bot_identity.py, gh-bot
     skills/          /pr, /runbook, /review and guardrail-blocked
 install.sh           ./install.sh [--dry-run] [--force] /path/to/repo
-installer/merge.py   merges settings.json and .gitignore for install.sh
+installer/           merge.py, which merges settings.json and .gitignore
+                     for install.sh, and previous-hooks.json
 tests/               pytest suite, including an end-to-end install test
 docs/                the walkthrough, and guides for using and maintaining
                      the starter
