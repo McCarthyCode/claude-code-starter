@@ -1,7 +1,7 @@
 ---
 name: guardrail-blocked
 description: What to do when a guardrail or the bot identity hook blocks a tool call. Explain the block, offer a safe way to reach the same goal, and draft a rule change for the user to make if they want one. Never retry around the block.
-when_to_use: Use right after a tool call is denied with "Blocked by guardrail", "Blocked by guardrails" or "Bot identity:", or when the user asks why something was blocked or how to allow it.
+when_to_use: Use right after a tool call is denied with "Blocked by guardrail", "Blocked by guardrails", "Bot identity:" or "gh-bot:", or when the user asks why something was blocked or how to allow it.
 ---
 
 # A guardrail blocked a call
@@ -42,7 +42,7 @@ Most blocks have one. For example:
 | `pipe-to-shell` | Download the script to a file, show it to the user, and let them decide whether to run it. |
 | `destructive-sql` | Show the statement to the user to run themselves, or add a `WHERE` clause. |
 | `protected-paths` | Describe the change and let the user make it. |
-| A bot identity denial | Report the reason. The fix is usually in the bot identity config, which the user owns. |
+| A bot identity or `gh-bot` refusal | Report the reason. The fix is usually in the bot identity config, which the user owns. |
 
 If there's no safe way, say so and stop.
 

@@ -30,17 +30,22 @@ fails; don't work around a failure.
 
 ## 1. Check the bot identity
 
-Run:
+Run these two commands, one at a time:
 
 ```sh
 python3 .claude/hooks/bot_identity.py whoami
+.claude/hooks/gh-bot repo view --json nameWithOwner
 ```
 
-- **It prints a name and an email:** the bot identity is set up. Remember
-  both; the commit must carry them. Go on.
-- **It fails** (no `.claude/bot-identity.local.json`, a broken config, or no
-  token): stop here, before committing or pushing anything, and tell the user
-  in plain words:
+The first prints the bot's commit name and email; remember both, since the
+commit must carry them. The second proves the bot can get a token and that
+its App is installed on this repo (`whoami` alone doesn't: it can answer from
+the config or a cache without asking GitHub).
+
+- **Both succeed:** the bot identity works. Go on.
+- **Either fails** (no `.claude/bot-identity.local.json`, a broken config, a
+  bad key, the App not installed, or no token): stop here, before committing
+  or pushing anything, and tell the user in plain words:
   - the bot identity isn't working, with the error it printed;
   - that without it, `/pr` won't push or open a pull request, because both
     would go out under their own GitHub account;
@@ -48,9 +53,9 @@ python3 .claude/hooks/bot_identity.py whoami
     `docs/github-app-setup.md`, walk through it), then run `/pr` again;
   - that they can push and open the PR themselves instead.
 
-  If the user then asks you to just commit, commit on a branch (steps 2 to 4)
-  and stop there: say the commit carries their own name, and leave pushing
-  and the PR to them.
+  If the user then asks you to just commit, commit on a branch (steps 2 to 4,
+  skipping step 4's author check and amend) and stop there: say the commit
+  carries their own name, and leave pushing and the PR to them.
 
 ## 2. Get onto a branch
 
@@ -99,7 +104,8 @@ sets the author. Then check it:
 git log -1 --format='%an <%ae>'
 ```
 
-It must match the name and email from step 1. If it doesn't, or the hook
+It must match the name and email from step 1 (unless the user asked you to
+just commit after step 1 failed; then skip this check). If it doesn't, or the hook
 asked you to amend, run `git commit --amend --reset-author --no-edit` and
 check again. If it still doesn't match, stop and tell the user. Don't push a
 commit with the wrong author.

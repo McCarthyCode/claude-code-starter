@@ -13,7 +13,7 @@ And one skill that Claude uses on its own:
 
 | Skill | When Claude uses it |
 | --- | --- |
-| `guardrail-blocked` | Right after a [guardrail](guardrails.md) or the bot identity hook denies a call: it explains the block, offers a safe way to the same goal, and drafts a rule change for you to make if you want one, instead of retrying around the block. |
+| `guardrail-blocked` | Right after a [guardrail](guardrails.md), the bot identity hook or `gh-bot` denies a call: it explains the block, offers a safe way to the same goal, and drafts a rule change for you to make if you want one, instead of retrying around the block. |
 
 ## Why skills, not `.claude/commands/`
 
@@ -35,9 +35,11 @@ field, for example to `rules-review`.
 
 `/pr` is built on the [bot identity](github-app-setup.md):
 
-- It starts with `python3 .claude/hooks/bot_identity.py whoami`. If that
-  fails (no `.claude/bot-identity.local.json`, a broken config, no token),
-  `/pr` stops **before committing or pushing anything**, says why, and points
+- It starts with `python3 .claude/hooks/bot_identity.py whoami`, for the
+  bot's commit name and email, and `.claude/hooks/gh-bot repo view`, which
+  needs a working token and the App installed on the repo. If either fails
+  (no `.claude/bot-identity.local.json`, a broken config, a bad key, the App
+  not installed, no token), `/pr` stops **before committing or pushing anything**, says why, and points
   you to the setup guide. It never falls back to your own GitHub account. If
   you then ask it to just commit, it commits on a branch under your own name
   and leaves pushing and the PR to you.
