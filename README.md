@@ -97,17 +97,20 @@ into this repository:
 4. If it reports conflicts, it changes nothing. Show me each conflicting
    file and how it differs from the starter's version, then ask me whether
    to re-run with --force. Only pass --force if I say yes.
-5. Show me what changed with `git status`. Then delete the temporary folder
+5. If the installer kept my existing CLAUDE.md, compare it with
+   template/CLAUDE.md in the clone and propose the sections worth adding,
+   especially "Pull requests" and "Never". Otherwise, read the CLAUDE.md
+   that was installed and offer to fill in its TODO sections from what you
+   can learn about this repo. Either way, ask before editing it.
+6. Show me what changed with `git status`. Then delete the temporary folder
    with `rm -rf` followed by the exact path from step 1, written out in
    full rather than in a shell variable. If a guardrail still blocks that,
    tell me the path and I'll delete it. Don't commit or push anything;
-   I'll review and commit myself.
-6. Finally, read the CLAUDE.md that was installed and offer to fill in its
-   TODO sections from what you can learn about this repo. Ask before
-   editing it. Remind me to restart Claude Code so the hooks load.
+   I'll review and commit myself. Remind me to restart Claude Code so the
+   hooks load.
 ```
 
-Step 5 is written for the guardrails: once they're active, `rm -r` outside
+Step 6 is written for the guardrails: once they're active, `rm -r` outside
 the repo is allowed only inside a temporary folder such as `/tmp`, and only
 with a path the hook can read, not a variable it can't resolve.
 
