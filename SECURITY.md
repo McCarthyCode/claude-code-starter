@@ -40,6 +40,12 @@ In scope:
     in [docs/github-app-setup.md](docs/github-app-setup.md#limits);
   - any way for the agent to merge a pull request through these hooks or
     `gh-bot`.
+- **The commands and skills** in `.claude/skills/`: a shipped skill that
+  tells the agent to merge, to push to the default branch or force-push, to
+  push or open a pull request with your own credentials instead of the bot's
+  (or when the bot identity isn't set up), to read secrets, or to work
+  around a guardrail. (What the agent then does is up to the model; the
+  hooks above are what enforce it.)
 
 Out of scope:
 
