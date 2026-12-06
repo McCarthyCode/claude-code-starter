@@ -16,8 +16,9 @@ Don't retry the same thing another way: with different quoting, a variable,
 a script file, another tool, `bash -c`, an alias, or a command that has the
 same effect. That's exactly what the guardrails exist to stop, and to the
 user it looks like you ignored them. Don't edit `.claude/guardrails.json`,
-`.claude/settings.json`, `.claude/hooks/` or `.claude/bot-identity.local.json`
-either; they're protected, and only the user changes them.
+`.claude/settings.json`, `.claude/hooks/`, `.claude/bot-identity.local.json`
+or the shipped skills (`pr`, `review`, `runbook` and this one) either; they're
+protected, and only the user changes them.
 
 ## 1. Explain it
 

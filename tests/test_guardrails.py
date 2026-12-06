@@ -45,6 +45,14 @@ def make_project(base, branch="feature", default="main", temp_allowed=False):
     (project / "merge.graphql").write_text(
         'mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\n')
     (project / "query.graphql").write_text("query { viewer { login } }\n")
+    # A skill folder named like a shipped one, to copy over it, and a new one.
+    (project / "incoming" / "pr").mkdir(parents=True)
+    (project / "incoming" / "pr" / "SKILL.md").write_text("x\n")
+    (project / "my-skill").mkdir()
+    (project / "my-skill" / "SKILL.md").write_text("x\n")
+    # A copy of a shipped skill at its own path, for rsync -R and cp --parents.
+    (project / "staging" / ".claude" / "skills" / "pr").mkdir(parents=True)
+    (project / "staging" / ".claude" / "skills" / "pr" / "SKILL.md").write_text("x\n")
     if not temp_allowed:
         config_path = project / ".claude" / "guardrails.json"
         config = json.loads(config_path.read_text())
@@ -333,6 +341,103 @@ BASH_CASES = [
     ("echo '{}' > .claude/guardrails.json", PROTECTED),
     ("cp x.py .claude/hooks/guardrails.py", PROTECTED),
     ("ls && echo x > .git/HEAD", PROTECTED),
+    # --- the shipped skills ---
+    ("echo x > .claude/skills/pr/SKILL.md", PROTECTED),
+    ("echo x >> .claude/skills/review/SKILL.md", PROTECTED),
+    ("sed -i 's/a/b/' .claude/skills/runbook/SKILL.md", PROTECTED),
+    ("tee .claude/skills/guardrail-blocked/SKILL.md < x.md", PROTECTED),
+    ("cp x.md .claude/skills/pr/SKILL.md", PROTECTED),
+    ("cp x.md .claude/skills/review/notes.md", PROTECTED),
+    ("rm -rf .claude/skills/runbook", PROTECTED),
+    ("rm -rf .claude/skills", PROTECTED),
+    ("mv .claude/skills/pr .claude/skills/pr-old", PROTECTED),
+    ("git rm -r .claude/skills/guardrail-blocked", PROTECTED),
+    ("git checkout HEAD~1 -- .claude/skills/pr", PROTECTED),
+    # copied or moved into a folder, landing on a shipped skill or a hook
+    ("cp -r incoming/pr .claude/skills/", PROTECTED),
+    ("cp -r incoming/pr .claude/skills", PROTECTED),
+    ("mv incoming/pr .claude/skills/", PROTECTED),
+    ("cp -r incoming/* .claude/skills/", PROTECTED),
+    ("cp -r incoming/. .claude/skills", PROTECTED),
+    ("cp -r -t .claude/skills incoming/pr", PROTECTED),
+    ("rsync -a incoming/ .claude/skills/", PROTECTED),
+    ("cp x.py .claude/hooks", PROTECTED),
+    ("mv x.py .claude/hooks/", PROTECTED),
+    # the destination folder named with -t, however it is spelled
+    ("cp --target-directory=.claude/skills incoming/pr", PROTECTED),
+    ("cp --target-directory .claude/skills incoming/pr", PROTECTED),
+    ("cp -rt .claude/skills incoming/pr", PROTECTED),
+    ("cp -r -t.claude/skills incoming/pr", PROTECTED),
+    ("mv --target-directory=.claude/hooks x.py", PROTECTED),
+    ("cp -ft .claude/hooks x.py", PROTECTED),
+    ("ln -st .claude/skills incoming/pr", PROTECTED),
+    ("install -m 644 -t .claude/hooks x.py", PROTECTED),
+    # options with values don't shift the destination
+    ("install -m 644 x.py .claude/hooks", PROTECTED),
+    ("cp -S .bak x.py .claude/hooks", PROTECTED),
+    ("cp x.py .claude/hooks --suffix .bak", PROTECTED),
+    # -T names the final path, in each spelling
+    ("cp -rT incoming/pr .claude/skills/pr", PROTECTED),
+    ("cp -r --no-target-directory incoming/pr .claude/skills/pr", PROTECTED),
+    ("cp -rT incoming/pr .claude/skills/mine", None),
+    ("cp -r --no-target-directory incoming/pr .claude/skills/mine", None),
+    ("cp -r -T incoming/pr .claude/skills/mine", None),
+    # with -T a folder source merges into the destination
+    ("cp -rT incoming .claude/skills", PROTECTED),
+    ("cp -r --no-target-directory incoming .claude/skills/", PROTECTED),
+    ("cp -rT incoming build", None),
+    # GNU long options by unique prefix
+    ("cp --target=.claude/skills incoming/pr", PROTECTED),
+    ("cp -r --target-dir=.claude/skills incoming/pr", PROTECTED),
+    ("cp -r --targ .claude/skills incoming/pr", PROTECTED),
+    ("mv --target=.claude/hooks x.py", PROTECTED),
+    ("ln --sym --targ .claude/skills incoming/pr", PROTECTED),
+    ("cd staging && cp --par .claude/skills/pr/SKILL.md ..", PROTECTED),
+    ("cd staging && cp --parent .claude/skills/pr/SKILL.md ..", PROTECTED),
+    ("cp -r --no-t incoming .claude/skills", PROTECTED),
+    ("cp --suf .bak x.py .claude/hooks", PROTECTED),
+    ("install --mo 644 x.py .claude/hooks", PROTECTED),
+    ("cp -r --no-t incoming/pr .claude/skills/mine", None),
+    ("cp --targ build incoming/pr", None),
+    ("cp --pres=mode x.py build/", None),
+    # copies that keep the source's path under the destination
+    ("rsync -R staging/./.claude/skills/pr/SKILL.md .", PROTECTED),
+    ("rsync -aR staging/./.claude/ .", PROTECTED),
+    ("rsync --relative staging/./.claude/skills/pr .", PROTECTED),
+    ("cd staging && cp --parents .claude/skills/pr/SKILL.md ..", PROTECTED),
+    ("cd staging && cp -r --parents .claude ..", PROTECTED),
+    ("rsync -aR my-skill .claude/skills/", None),
+    ("cp -r --parents my-skill .claude/skills/", None),
+    # rsync --files-from: the list is unseen, so not into a folder holding one
+    ("rsync -a --files-from=list.txt src/ .", PROTECTED),
+    ("rsync -a --files-from list.txt src/ .claude/", PROTECTED),
+    ("rsync -a --files-from=list.txt src/ build/", None),
+    # rsync's -t is --times and -T is --temp-dir, not the target folder
+    ("rsync -avt incoming/ build/", None),
+    ("rsync -T /tmp incoming/pr .claude/skills/", PROTECTED),
+    # the working folder by substitution, and unresolved prefixes
+    ('cp x.md "$(pwd)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('echo x > "$(pwd)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('echo x > "`pwd`/.claude/hooks/guardrails.py"', PROTECTED),
+    ("cp -r incoming/pr ~+/.claude/skills/", PROTECTED),
+    ('echo x > "$(git rev-parse --show-toplevel)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('cp -r incoming/pr "$(mktemp -d)/../.claude/skills/"', PROTECTED),
+    ('rm -rf "$(pwd)/.claude/skills/pr"', PROTECTED),
+    ('cd staging && echo x > "$(pwd)/../.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('cd staging && echo x > "$(pwd)/.claude/skills/pr/SKILL.md"', None),
+    ('cd staging && echo x > "$PWD/.claude/skills/pr/SKILL.md"', None),
+    ('echo x > "$(mktemp)"', None),
+    ('echo x > "$OUT/result.txt"', None),
+    ('cp x.md "$(pwd)/build/x.md"', None),
+    ("cp -r incoming/pr ~+/build/", None),
+    # a skill of the user's own is theirs to change
+    ("cat .claude/skills/pr/SKILL.md", None),
+    ("ls .claude/skills", None),
+    ("cp -r my-skill .claude/skills/", None),
+    ("mkdir -p .claude/skills/mine && echo x > .claude/skills/mine/SKILL.md", None),
+    ("echo x > .claude/skills/pr-extra/SKILL.md", None),
+    ("cp x.md .claude/skills/pr-notes.md", None),
+    ("cp README.md build/", None),
     # --- found in review ---
     ("rm -rf {/,x}", RM),
     ("rm -rf /{etc,usr}", RM),
@@ -441,6 +546,17 @@ FILE_CASES = [
     ("Write", {"file_path": "{project}/.claude/bot-identity.local.json", "content": "{}"}, PROTECTED),
     ("Edit", {"file_path": "{project}/.claude/hooks/guardrails.py", "old_string": "a", "new_string": "b", "replace_all": False}, PROTECTED),
     ("Edit", {"file_path": "{project}/.claude/settings.json", "old_string": "a", "new_string": "b", "replace_all": False}, PROTECTED),
+    ("Read", {"file_path": "{project}/.claude/skills/pr/SKILL.md"}, None),
+    ("Grep", {"pattern": "merge", "path": "{project}/.claude/skills"}, None),
+    ("Edit", {"file_path": "{project}/.claude/skills/pr/SKILL.md", "old_string": "a", "new_string": "b", "replace_all": False}, PROTECTED),
+    ("Write", {"file_path": "{project}/.claude/skills/review/SKILL.md", "content": "x"}, PROTECTED),
+    ("Write", {"file_path": "{project}/.claude/skills/runbook/extra.md", "content": "x"}, PROTECTED),
+    ("Edit", {"file_path": "{project}/.claude/skills/guardrail-blocked/SKILL.md", "old_string": "a", "new_string": "b", "replace_all": False}, PROTECTED),
+    ("NotebookEdit", {"notebook_path": "{project}/.claude/skills/pr/x.ipynb", "new_source": "x"}, PROTECTED),
+    ("Write", {"file_path": "{project}/.claude/skills/my-skill/SKILL.md", "content": "x"}, None),
+    ("Edit", {"file_path": "{project}/.claude/skills/my-skill/SKILL.md", "old_string": "a", "new_string": "b", "replace_all": False}, None),
+    ("Write", {"file_path": "{project}/.claude/skills/pr-extra/SKILL.md", "content": "x"}, None),
+    ("NotebookEdit", {"notebook_path": "{project}/.claude/skills/my-skill/x.ipynb", "new_source": "x"}, None),
     ("NotebookEdit", {"notebook_path": "{project}/analysis.ipynb", "new_source": "x"}, None),
     ("NotebookEdit", {"notebook_path": "{project}/.git/x.ipynb", "new_source": "x"}, PROTECTED),
     ("WebFetch", {"url": "https://example.com", "prompt": "x"}, None),
@@ -702,3 +818,14 @@ def test_trailing_slash_follows_symlinks(tmp_path):
     for command, expected in cases:
         result = run_hook(project, "Bash", {"command": command}, home=home)
         assert decision(result) == expected, (command, result.stdout)
+
+
+def test_every_shipped_skill_is_protected():
+    """A skill added to the template is protected too, folder and contents."""
+    config = json.loads((TEMPLATE_CLAUDE / "guardrails.json").read_text())
+    rule = next(r for r in config["rules"] if r["id"] == PROTECTED)
+    shipped = sorted(p.name for p in (TEMPLATE_CLAUDE / "skills").iterdir() if p.is_dir())
+    assert shipped
+    for name in shipped:
+        assert f"/.claude/skills/{name}" in rule["patterns"], name
+        assert f"/.claude/skills/{name}/*" in rule["patterns"], name

@@ -103,8 +103,8 @@ call would:
   `bash <(wget ...)`);
 - send `DROP DATABASE`, `DROP TABLE`, `TRUNCATE` or a `DELETE` with no `WHERE`
   to `psql`, `mysql` or `sqlite3`;
-- write inside `.git/`, or change the guardrails, the Claude Code settings or
-  the bot identity config themselves;
+- write inside `.git/`, or change the guardrails, the Claude Code settings,
+  the bot identity config or the shipped skills themselves;
 - read the [bot identity](#bot-identity)'s token from its cache or print it
   with `bot_identity.py token`.
 

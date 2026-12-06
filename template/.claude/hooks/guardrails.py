@@ -144,6 +144,7 @@ class Resolved:
         self.unknown = unknown
         self.has_glob = has_glob
         self.name_known = name_known
+        self.unknown_end = 0  # where the last unresolved part ends in text
 
     def __repr__(self):
         return f"Resolved({self.text!r})"
@@ -174,7 +175,9 @@ def resolve(word, variables, depth=0):
                 unknown_end = sum(len(x) for x in out)
     joined = "".join(out)
     name_known = not unknown or joined.rfind("/") >= unknown_end
-    return Resolved(joined, unknown, has_glob, name_known)
+    r = Resolved(joined, unknown, has_glob, name_known)
+    r.unknown_end = unknown_end
+    return r
 
 
 def resolve_all(word, variables):
@@ -265,6 +268,9 @@ def static_eval(script, variables, depth=0):
     if any(w.unknown for w in words):
         return None
     name, args = words[0].text, [w.text for w in words[1:]]
+    if name == "pwd" and all(a in ("-L", "-P") for a in args):
+        return variables.get("PWD") if "-P" not in args else (
+            os.path.realpath(variables["PWD"]) if "PWD" in variables else None)
     if name == "echo":
         while args and args[0] in ("-n", "-e", "-E", "-ne", "-en"):
             args = args[1:]
@@ -399,7 +405,7 @@ class Lexer:
                 while j < self.n and s[j] not in "/ \t\r\n;&|()<>":
                     j += 1
                 user = s[self.i + 1:j]
-                w.add("var", "HOME" if not user else "~" + user)
+                w.add("var", "HOME" if not user else "PWD" if user == "+" else "~" + user)
                 self.i = j
             else:
                 w.add("u", c)
@@ -979,6 +985,10 @@ def check_command(cmd, ctx, depth):
             ctx.cwd = None
         else:
             ctx.cwd = os.path.normpath(ctx.abspath(targets[0].text))
+        if ctx.cwd is None:
+            ctx.vars.pop("PWD", None)
+        else:
+            ctx.vars["PWD"] = ctx.cwd
     elif name in SHELLS:
         check_shell(cmd, args, ctx, depth)
     elif name == "eval":
@@ -1026,7 +1036,7 @@ def check_redirects(cmd, ctx, depth):
                 if is_secret(ctx.abspath(target.text), rule):
                     block(rule, f"reading `{target.text}` through a `<` redirect; it looks like a secret file")
         if r.op in (">", ">>", ">|", "<>", ">&"):
-            check_protected_write(target.text, ctx, "writing to")
+            check_target(target, ctx, "writing to")
 
 
 def check_rm(args, from_stdin, ctx):
@@ -1046,7 +1056,7 @@ def check_rm(args, from_stdin, ctx):
             targets.append(a)
 
     for a in targets:
-        check_protected_write(a.text, ctx, "deleting", ancestors=True)
+        check_target(a, ctx, "deleting", ancestors=True)
         if (a.text.endswith("/") or a.text.endswith("/.")) and not a.unknown:
             check_protected_write(os.path.realpath(ctx.abspath(a.text)), ctx, "deleting", ancestors=True)
         if a.has_glob and not a.unknown:
@@ -1591,6 +1601,244 @@ def check_secret_args(name, args, ctx):
                     block(rule, f"`{name}` with `{t}`, which looks like a secret file. Secret files stay unread; use an example file such as .env.example, or ask the user")
 
 
+# Short options of cp, mv, install, ln and rsync that take a value. (-t is
+# handled on its own.)
+COPY_SHORT_VALUE = {
+    "cp": "S", "mv": "S", "ln": "S", "install": "gmoS",
+    "rsync": "efBTM@",
+}
+# GNU long options of cp, mv, install and ln, which accept any unambiguous
+# prefix (--targ, --par): "=" marks one that takes a value as the next word
+# when written without "=". Options whose value is optional only take one
+# with "=", so they're listed bare.
+GNU_LONG = {
+    "cp": ["archive", "attributes-only", "backup", "copy-contents", "context",
+           "debug", "dereference", "force", "interactive", "keep-directory-symlink",
+           "link", "no-clobber", "no-dereference", "no-preserve=",
+           "no-target-directory", "one-file-system", "parents", "preserve",
+           "recursive", "reflink", "remove-destination", "sparse=",
+           "strip-trailing-slashes", "suffix=", "symbolic-link",
+           "target-directory=", "update", "verbose", "help", "version"],
+    "mv": ["backup", "context", "debug", "exchange", "force", "interactive",
+           "no-clobber", "no-copy", "no-target-directory",
+           "strip-trailing-slashes", "suffix=", "target-directory=", "update",
+           "verbose", "help", "version"],
+    "install": ["backup", "compare", "context", "debug", "directory", "group=",
+                "mode=", "no-target-directory", "owner=", "preserve-context",
+                "preserve-timestamps", "strip", "strip-program=", "suffix=",
+                "target-directory=", "verbose", "help", "version"],
+    "ln": ["backup", "directory", "force", "interactive", "logical",
+           "no-dereference", "no-target-directory", "physical", "relative",
+           "suffix=", "symbolic", "target-directory=", "verbose", "help",
+           "version"],
+}
+# rsync's long options that take a value as the next word. rsync doesn't
+# accept abbreviations.
+RSYNC_LONG_VALUE = {
+    "--rsh", "--filter", "--exclude", "--include", "--exclude-from",
+    "--include-from", "--temp-dir", "--partial-dir", "--compare-dest",
+    "--copy-dest", "--link-dest", "--backup-dir", "--suffix", "--chmod",
+    "--chown", "--usermap", "--groupmap", "--block-size", "--max-size",
+    "--min-size", "--max-delete", "--timeout", "--contimeout", "--log-file",
+    "--log-file-format", "--out-format", "--password-file", "--bwlimit",
+    "--port", "--sockopts", "--rsync-path", "--remote-option",
+    "--modify-window", "--checksum-choice", "--compress-choice",
+    "--compress-level", "--iconv", "--info", "--debug", "--skip-compress",
+    "--stop-after", "--stop-at", "--write-batch", "--only-write-batch",
+    "--read-batch", "--protocol", "--outbuf", "--address", "--copy-as",
+    "--checksum-seed", "--max-alloc", "--early-input",
+}
+
+
+def long_option(name, opt):
+    """A long option as the command reads it: ("--name", takes_value). GNU
+    tools take an exact name or a unique prefix; an ambiguous prefix is an
+    error, so nothing gets written, and it comes back as itself."""
+    if name == "rsync":
+        return opt, opt in RSYNC_LONG_VALUE
+    table = GNU_LONG.get(name, [])
+    bare = opt[2:]
+    exact = [o for o in table if o.rstrip("=") == bare]
+    found = exact or [o for o in table if o.startswith(bare)]
+    if len(found) != 1:
+        return opt, False
+    return "--" + found[0].rstrip("="), found[0].endswith("=")
+
+
+class CopyArgs:
+    """cp, mv, install, ln or rsync arguments: the sources, the destination,
+    whether the destination is named as a folder (-t), whether it is named
+    as the final path (-T, which merges a folder source into it), and whether each source keeps its path under
+    the destination (rsync -R, cp --parents)."""
+
+    def __init__(self, name, args):
+        self.sources = []
+        self.dest = None
+        self.into_dir = False
+        self.no_target = False
+        self.keep_path = False
+        self.files_from = False
+        rsync = name == "rsync"
+        short_value = COPY_SHORT_VALUE.get(name, "")
+        pos = []
+        end = False
+        i = 0
+        while i < len(args):
+            a = args[i]
+            t = a.text
+            i += 1
+            if end or t == "-" or not t.startswith("-"):
+                pos.append(a)
+            elif t == "--":
+                end = True
+            elif t.startswith("--"):
+                opt, eq, value = t.partition("=")
+                opt, takes_value = long_option(name, opt)
+                if not rsync and opt == "--target-directory":
+                    if not eq and i < len(args):
+                        a, value = args[i], args[i].text
+                        i += 1
+                    self.dest = Resolved(value, a.unknown, a.has_glob)
+                    self.into_dir = True
+                elif not rsync and opt == "--no-target-directory":
+                    self.no_target = True
+                elif (rsync and opt == "--relative") or (not rsync and opt == "--parents"):
+                    self.keep_path = True
+                elif rsync and opt == "--files-from":
+                    self.files_from = True
+                    i += 0 if eq else 1
+                elif takes_value and not eq:
+                    i += 1
+            else:
+                flags = t[1:]
+                for j, c in enumerate(flags):
+                    if not rsync and c == "t":
+                        value = flags[j + 1:]
+                        if value:
+                            self.dest = Resolved(value, a.unknown, a.has_glob)
+                        elif i < len(args):
+                            self.dest = args[i]
+                            i += 1
+                        self.into_dir = True
+                        break
+                    if not rsync and c == "T":
+                        self.no_target = True
+                    elif rsync and c == "R":
+                        self.keep_path = True
+                    elif c in short_value:
+                        if not flags[j + 1:]:
+                            i += 1
+                        break
+        if self.dest is None:
+            self.dest = pos[-1] if len(pos) > 1 else None
+            self.sources = pos[:-1]
+        else:
+            self.sources = pos
+
+
+def landing_paths(name, copy, ctx):
+    """Where cp, mv, install, ln or rsync put each source when the
+    destination is a folder: `cp -r x/pr .claude/skills/` writes
+    .claude/skills/pr. rsync with a trailing "/" on the source (and any of
+    them with "src/.") copies what's inside it instead, so each entry inside
+    counts. With rsync -R or cp --parents a source keeps its path under the
+    destination (for rsync, the part after a "/./"), and that whole path
+    counts."""
+    dest = copy.dest
+    if dest is None:
+        return []
+    full = ctx.abspath(dest.text)
+    if not (copy.no_target or copy.into_dir or dest.unknown
+            or dest.text.endswith("/") or os.path.isdir(full)):
+        return []
+
+    def at(rel):
+        if not dest.unknown:
+            return Resolved(os.path.normpath(os.path.join(full, rel)))
+        # Keep the unresolved prefix as it is, for check_target.
+        base = dest.text.rstrip("/")
+        r = Resolved(base + "/" + rel, True)
+        r.unknown_end = min(dest.unknown_end, len(base))
+        return r
+
+    if copy.files_from:
+        # The sources are listed in a file, so anything under the destination
+        # may change.
+        return [at(".")]
+    texts = []
+    for src in copy.sources:
+        if src.unknown:
+            continue
+        if src.has_glob:
+            base = ctx.cwd if ctx.cwd is not None else ctx.project
+            texts += sorted(glob.glob(src.text, root_dir=None if os.path.isabs(src.text) else base))[:500]
+        else:
+            texts.append(src.text)
+    landed = []
+    for text in texts:
+        if copy.no_target:
+            # -T: the destination is the copy itself, so a folder's entries
+            # land straight inside it (as with "src/.").
+            if os.path.isdir(ctx.abspath(text)):
+                text = text.rstrip("/") + "/."
+            else:
+                continue
+        if copy.keep_path:
+            rel = text.split("/./")[-1] if name == "rsync" and "/./" in text else text
+            rel = rel.split(":", 1)[-1] if name == "rsync" and ":" in rel.split("/")[0] else rel
+            rel = rel.lstrip("/")
+            landed.append(at(rel if rel else "."))
+            continue
+        if text.endswith("/.") or (name == "rsync" and text.endswith("/")):
+            try:
+                names = sorted(os.listdir(ctx.abspath(text)))[:500]
+            except OSError:
+                names = []
+        else:
+            names = [os.path.basename(os.path.normpath(text))]
+        landed += [at(n) for n in names if n not in ("", ".", "..")]
+    return landed
+
+
+def check_files_from(dest, ctx):
+    """rsync --files-from copies paths listed in a file, which the hook can't
+    see, so the destination may not hold a protected path at any depth (the
+    project root included)."""
+    rel = fold(to_posix_rel(os.path.realpath(ctx.abspath(dest.text)), ctx.project))
+    if rel.startswith("/.."):
+        return
+    rel = "" if rel == "/." else rel.rstrip("/")
+    for rule in ctx.active("protected_paths"):
+        for p in rule["patterns"]:
+            bare = fold(p[:-2] if p.endswith("/*") else p)
+            if not any(c in GLOB_CHARS for c in bare) and (bare == rel or bare.startswith(rel + "/")):
+                block(rule, f"`rsync --files-from` into `{dest.text}`, which holds a protected path; the hook can't see the list of files")
+
+
+def check_target(a, ctx, how, ancestors=False):
+    """check_protected_write on a resolved word. If part of the word couldn't
+    be resolved, such as `"$(mktemp -d)/.claude/hooks/x"`, the part after it
+    is checked as the end of a path: a protected path can't hide behind an
+    unknown prefix."""
+    check_protected_write(a.text, ctx, how, ancestors)
+    if not a.unknown:
+        return
+    tail = fold(a.text[getattr(a, "unknown_end", 0):].replace(os.sep, "/"))
+    if not tail.startswith("/"):
+        return
+    for rule in ctx.active("protected_paths"):
+        for p in rule["patterns"]:
+            p = fold(p)
+            hit = fnmatch.fnmatchcase(tail, "*" + p)
+            if not hit and ancestors:
+                bare = p[:-2] if p.endswith("/*") else p
+                if not any(c in GLOB_CHARS for c in bare):
+                    hit = bare.startswith(tail.rstrip("/") + "/") and tail.rstrip("/") != ""
+                    hit = hit or tail.rstrip("/").endswith(bare)
+            if hit:
+                block(rule, f"{how} `{a.text}`, which can be a protected path (the hook can't resolve all of it)")
+
+
 def check_write_args(name, args, ctx):
     if not ctx.active("protected_paths"):
         return
@@ -1603,10 +1851,13 @@ def check_write_args(name, args, ctx):
     elif name in ("touch", "chmod", "chown", "chgrp", "setfacl", "chattr", "xattr", "unlink", "shred"):
         moved = pos[1:] if name in ("chmod", "chown", "chgrp", "setfacl", "chattr") else pos
     elif name in ("cp", "mv", "install", "ln", "rsync"):
-        t_opt = [args[i + 1] for i, a in enumerate(args[:-1]) if a.text in ("-t", "--target-directory")]
-        targets = t_opt or pos[-1:]
+        copy = CopyArgs(name, args)
+        targets = [copy.dest] if copy.dest is not None else []
         if name == "mv" or (name == "rsync" and "--remove-source-files" in words):
-            moved = pos if t_opt else pos[:-1]
+            moved = list(copy.sources)
+        moved += landing_paths(name, copy, ctx)
+        if copy.files_from and copy.dest is not None and not copy.dest.unknown:
+            check_files_from(copy.dest, ctx)
     elif name == "sed" and any(w.startswith("-i") or w.startswith("--in-place") for w in words):
         has_e = any(w in ("-e", "-f", "--expression", "--file") for w in words)
         targets = pos if has_e else pos[1:]
@@ -1625,9 +1876,9 @@ def check_write_args(name, args, ctx):
     if name not in ("curl",):
         targets += [args[i + 1] for i, w in enumerate(words[:-1]) if w == "--output"]
     for a in targets:
-        check_protected_write(a.text, ctx, f"`{name}` writing to")
+        check_target(a, ctx, f"`{name}` writing to")
     for a in moved:
-        check_protected_write(a.text, ctx, f"`{name}` changing", ancestors=True)
+        check_target(a, ctx, f"`{name}` changing", ancestors=True)
 
 
 def runs_downloader(text, ctx, depth, rule):

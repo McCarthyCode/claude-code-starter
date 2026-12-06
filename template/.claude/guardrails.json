@@ -97,7 +97,7 @@
     {
       "id": "protected-paths",
       "check": "protected_paths",
-      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails, settings or bot identity config; a human edits those.",
+      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails, settings, bot identity config or the shipped skills (/pr, /review, /runbook, guardrail-blocked); a human edits those.",
       "patterns": [
         "*/.git",
         "*/.git/*",
@@ -105,7 +105,15 @@
         "/.claude/hooks/*",
         "/.claude/bot-identity.local.json",
         "/.claude/settings.json",
-        "/.claude/settings.local.json"
+        "/.claude/settings.local.json",
+        "/.claude/skills/pr",
+        "/.claude/skills/pr/*",
+        "/.claude/skills/review",
+        "/.claude/skills/review/*",
+        "/.claude/skills/runbook",
+        "/.claude/skills/runbook/*",
+        "/.claude/skills/guardrail-blocked",
+        "/.claude/skills/guardrail-blocked/*"
       ]
     },
     {

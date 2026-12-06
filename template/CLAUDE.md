@@ -84,7 +84,9 @@ TODO: add your own. These come with the starter:
 - Never push or open a PR under the user's own GitHub account when the bot
   identity isn't working; stop and say so.
 - Never edit `.claude/settings.json`, `.claude/guardrails.json`,
-  `.claude/hooks/` or `.claude/bot-identity.local.json`; a human does.
+  `.claude/hooks/`, `.claude/bot-identity.local.json` or the shipped skills
+  in `.claude/skills/` (`pr`, `review`, `runbook`, `guardrail-blocked`); a
+  human does.
 
 ## Agent setup
 
