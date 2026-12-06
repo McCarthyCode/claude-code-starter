@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to .claude/bot-identity.local.json (gitignored) and fill in. See docs/github-app-setup.md in claude-code-starter. bot_login and bot_user_id are optional: leave both out and the hook looks them up.",
+  "app_id": "123456",
+  "installation_id": "12345678",
+  "private_key_path": "~/.config/github-apps/your-app.private-key.pem",
+  "bot_login": "your-app[bot]",
+  "bot_user_id": "987654321"
+}

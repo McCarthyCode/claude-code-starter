@@ -1,0 +1,3 @@
+# The bot identity config holds your App ID, installation ID and key path.
+# It is per-clone and never committed.
+bot-identity.local.json

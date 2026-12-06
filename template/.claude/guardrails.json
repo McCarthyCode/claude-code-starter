@@ -47,7 +47,8 @@
         ".pgpass",
         ".git-credentials",
         "*/.aws/credentials",
-        "*/.ssh/*"
+        "*/.ssh/*",
+        "*/claude-code-starter/bot-identity/*"
       ],
       "allow": [
         ".env.example",
@@ -96,15 +97,22 @@
     {
       "id": "protected-paths",
       "check": "protected_paths",
-      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails or settings; a human edits those.",
+      "description": "Nothing writes inside .git/, and the agent doesn't change its own guardrails, settings or bot identity config; a human edits those.",
       "patterns": [
         "*/.git",
         "*/.git/*",
         "/.claude/guardrails.json",
         "/.claude/hooks/*",
+        "/.claude/bot-identity.local.json",
         "/.claude/settings.json",
         "/.claude/settings.local.json"
       ]
+    },
+    {
+      "id": "bot-identity-token",
+      "check": "command_regex",
+      "description": "The agent doesn't print a GitHub token itself: not the bot's (the bot identity hook and gh-bot hand it to git and gh), and not yours (gh auth token, gh auth status --show-token).",
+      "pattern": "bot_identity\\.py['\"]?\\s+(token|credential)\\b|^gh auth token\\b|^gh auth status\\b.*\\s(--show-token|-[A-Za-z]*t)\\b"
     },
     {
       "id": "example-no-npm-publish",

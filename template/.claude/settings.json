@@ -17,7 +17,9 @@
       "Read(**/*.key)",
       "Read(~/.ssh/**)",
       "Read(~/.aws/credentials)",
-      "Bash(gh pr merge *)"
+      "Read(~/.cache/claude-code-starter/**)",
+      "Bash(gh pr merge *)",
+      "Bash(.claude/hooks/gh-bot pr merge *)"
     ]
   },
   "hooks": {
@@ -30,6 +32,29 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guardrails.py\"",
             "timeout": 30,
             "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/bot_identity.py\" pre",
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/bot_identity.py\" post",
+            "timeout": 30
           }
         ]
       }

@@ -22,9 +22,12 @@ installed into another repo with one command (`install.sh`).
   together.
 - `tests/`: pytest. `test_install.py` runs `install.sh` end to end into a
   temporary git repo; `test_guardrails.py` feeds the guardrail hook
-  Claude Code's hook JSON, case by case.
+  Claude Code's hook JSON, case by case; `test_bot_identity.py` runs the bot
+  identity hooks and `gh-bot` against a mock GitHub API, with a key pair
+  generated at test time (never commit a key).
 - `docs/`: `maintaining.md` (CI and releases), `guardrails.md` (the guardrail
-  hook and the `guardrails.json` format) and `runbooks/NNN.md` (one per PR).
+  hook and the `guardrails.json` format), `github-app-setup.md` (the bot
+  identity) and `runbooks/NNN.md` (one per PR).
 - `SECURITY.md`: supported versions, private reporting, and scope. Update its
   scope when a PR ships something security-relevant.
 - `.github/workflows/`: `ci.yml` (pytest, shellcheck, actionlint),

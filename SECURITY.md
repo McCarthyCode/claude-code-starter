@@ -29,12 +29,24 @@ In scope:
 - **Secret leaks.** The hooks revealing the contents of a secret file, or
   other secrets, in their output or logs.
 
-Bot identity setup is not shipped yet; this section will cover it once it is.
+- **The bot identity** (`.claude/hooks/bot_identity.py` and `gh-bot`), when
+  `.claude/bot-identity.local.json` is present:
+  - the installation token, the App's JWT or the private key appearing in a
+    hook's output, a command, a log, an error message or a file inside the
+    repo, or a token cache that other users can read;
+  - a commit, push, pull request, comment or other write to the repo going
+    out under your own identity or credentials without the call being
+    denied or the commit being flagged, other than through the limits listed
+    in [docs/github-app-setup.md](docs/github-app-setup.md#limits);
+  - any way for the agent to merge a pull request through these hooks or
+    `gh-bot`.
 
 Out of scope:
 
 - Claude Code itself and Anthropic's services. Report those to Anthropic.
 - Changes you make to your own `guardrails.json`, such as disabling a rule.
+- The permissions you give your GitHub App, and what the App can do with
+  them; and GitHub itself (report that to GitHub).
 - Anything that needs the user to deliberately disable the hooks or the
   permission rules, or to approve the action themselves.
 - The known limits listed in [docs/guardrails.md](docs/guardrails.md#limits).
