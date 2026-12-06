@@ -50,6 +50,9 @@ def make_project(base, branch="feature", default="main", temp_allowed=False):
     (project / "incoming" / "pr" / "SKILL.md").write_text("x\n")
     (project / "my-skill").mkdir()
     (project / "my-skill" / "SKILL.md").write_text("x\n")
+    # A copy of a shipped skill at its own path, for rsync -R and cp --parents.
+    (project / "staging" / ".claude" / "skills" / "pr").mkdir(parents=True)
+    (project / "staging" / ".claude" / "skills" / "pr" / "SKILL.md").write_text("x\n")
     if not temp_allowed:
         config_path = project / ".claude" / "guardrails.json"
         config = json.loads(config_path.read_text())
@@ -360,6 +363,55 @@ BASH_CASES = [
     ("rsync -a incoming/ .claude/skills/", PROTECTED),
     ("cp x.py .claude/hooks", PROTECTED),
     ("mv x.py .claude/hooks/", PROTECTED),
+    # the destination folder named with -t, however it is spelled
+    ("cp --target-directory=.claude/skills incoming/pr", PROTECTED),
+    ("cp --target-directory .claude/skills incoming/pr", PROTECTED),
+    ("cp -rt .claude/skills incoming/pr", PROTECTED),
+    ("cp -r -t.claude/skills incoming/pr", PROTECTED),
+    ("mv --target-directory=.claude/hooks x.py", PROTECTED),
+    ("cp -ft .claude/hooks x.py", PROTECTED),
+    ("ln -st .claude/skills incoming/pr", PROTECTED),
+    ("install -m 644 -t .claude/hooks x.py", PROTECTED),
+    # options with values don't shift the destination
+    ("install -m 644 x.py .claude/hooks", PROTECTED),
+    ("cp -S .bak x.py .claude/hooks", PROTECTED),
+    ("cp x.py .claude/hooks --suffix .bak", PROTECTED),
+    # -T names the final path, in each spelling
+    ("cp -rT incoming/pr .claude/skills/pr", PROTECTED),
+    ("cp -r --no-target-directory incoming/pr .claude/skills/pr", PROTECTED),
+    ("cp -rT incoming/pr .claude/skills/mine", None),
+    ("cp -r --no-target-directory incoming/pr .claude/skills/mine", None),
+    ("cp -r -T incoming/pr .claude/skills/mine", None),
+    # copies that keep the source's path under the destination
+    ("rsync -R staging/./.claude/skills/pr/SKILL.md .", PROTECTED),
+    ("rsync -aR staging/./.claude/ .", PROTECTED),
+    ("rsync --relative staging/./.claude/skills/pr .", PROTECTED),
+    ("cd staging && cp --parents .claude/skills/pr/SKILL.md ..", PROTECTED),
+    ("cd staging && cp -r --parents .claude ..", PROTECTED),
+    ("rsync -aR my-skill .claude/skills/", None),
+    ("cp -r --parents my-skill .claude/skills/", None),
+    # rsync --files-from: the list is unseen, so not into a folder holding one
+    ("rsync -a --files-from=list.txt src/ .", PROTECTED),
+    ("rsync -a --files-from list.txt src/ .claude/", PROTECTED),
+    ("rsync -a --files-from=list.txt src/ build/", None),
+    # rsync's -t is --times and -T is --temp-dir, not the target folder
+    ("rsync -avt incoming/ build/", None),
+    ("rsync -T /tmp incoming/pr .claude/skills/", PROTECTED),
+    # the working folder by substitution, and unresolved prefixes
+    ('cp x.md "$(pwd)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('echo x > "$(pwd)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('echo x > "`pwd`/.claude/hooks/guardrails.py"', PROTECTED),
+    ("cp -r incoming/pr ~+/.claude/skills/", PROTECTED),
+    ('echo x > "$(git rev-parse --show-toplevel)/.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('cp -r incoming/pr "$(mktemp -d)/../.claude/skills/"', PROTECTED),
+    ('rm -rf "$(pwd)/.claude/skills/pr"', PROTECTED),
+    ('cd staging && echo x > "$(pwd)/../.claude/skills/pr/SKILL.md"', PROTECTED),
+    ('cd staging && echo x > "$(pwd)/.claude/skills/pr/SKILL.md"', None),
+    ('cd staging && echo x > "$PWD/.claude/skills/pr/SKILL.md"', None),
+    ('echo x > "$(mktemp)"', None),
+    ('echo x > "$OUT/result.txt"', None),
+    ('cp x.md "$(pwd)/build/x.md"', None),
+    ("cp -r incoming/pr ~+/build/", None),
     # a skill of the user's own is theirs to change
     ("cat .claude/skills/pr/SKILL.md", None),
     ("ls .claude/skills", None),
