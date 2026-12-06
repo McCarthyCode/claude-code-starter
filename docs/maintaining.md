@@ -1,6 +1,33 @@
 # Maintaining claude-code-starter
 
-How this repo checks and releases itself. A later release expands this guide.
+How this repo is laid out, tested, changed and released. For using the
+starter in your own repo, see the [walkthrough](walkthrough.md).
+
+## What's where
+
+- `template/` is the product: everything `install.sh` puts into a buyer's
+  repo, at the same relative path. Anything that lands there must run on
+  Python 3.11 to 3.15 with the standard library only, and must not depend
+  on anything outside the buyer's repo.
+- `install.sh` installs it. It runs on the bash 3.2 that ships with macOS
+  and on GNU and BSD tools alike: no `mapfile`, no associative arrays, no
+  GNU-only options.
+- `installer/merge.py` merges the two files the installer doesn't copy:
+  `.claude/settings.json` and `.claude/.gitignore`. Like the template, it's
+  standard library only.
+- `tests/` is the pytest suite, one file per part of the product:
+
+  | File | What it covers |
+  | --- | --- |
+  | `test_install.py` | `install.sh` end to end into throwaway git repos: copying, merging, `--dry-run`, `--force`, the symlink guard, prerequisites, upgrades over an older install, and the installed guardrail denying calls. |
+  | `test_guardrails.py` | `guardrails.py`, fed Claude Code's `PreToolUse` JSON case by case, against a repo with the template installed. |
+  | `test_bot_identity.py` | `bot_identity.py` and `gh-bot` against a mock GitHub API, with a key pair generated at test time. Never commit a key. |
+  | `test_skills.py` | The skills' frontmatter against the fields Claude Code documents, and that they name no paths outside the repo. |
+
+- `docs/` holds the user guides (`walkthrough.md`, `guardrails.md`,
+  `github-app-setup.md`, `commands.md`), this guide, and `runbooks/`.
+- `SECURITY.md` says what's in scope for vulnerability reports. Update it
+  when a change ships something security-relevant.
 
 ## CI
 
@@ -32,9 +59,59 @@ needs. Third-party actions are pinned by commit SHA.
 ```sh
 python -m pip install -r requirements-dev.txt
 python -m pytest
-shellcheck install.sh
+shellcheck install.sh template/.claude/hooks/gh-bot
 actionlint
 ```
+
+Tests must pass with an empty `HOME` on a clean machine: nothing may depend
+on a maintainer's own Claude Code config. Without a local Python that has
+pip, run the suite in a container, at both ends of the supported range:
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src python:3.11 \
+  sh -c 'pip install -q -r requirements-dev.txt && python -m pytest'
+```
+
+and the same with `python:3.15`.
+
+## Pull requests
+
+- Branch from `main`, one topic per PR.
+- Exactly one release label (see [Releases](#releases)).
+- A runbook at `docs/runbooks/NNN.md`, NNN being the PR number zero-padded
+  to 3 digits: what changed, how to verify it, how to roll it back. Every PR
+  needs one, docs-only PRs included.
+- No infrastructure details anywhere: no host or machine names, usernames,
+  home paths, App or installation IDs, key paths or tokens. Describe test
+  results by platform and toolchain ("Linux, Python 3.11").
+- Agents open PRs and push fixes; a maintainer merges.
+
+## Changing the template
+
+- **A new file in `template/`** is installed by the next release. Most files
+  are copied, and on an upgrade any file that differs from the buyer's copy
+  is a conflict until they pass `--force`, so prefer adding files to editing
+  ones buyers are likely to change (`CLAUDE.md`, `guardrails.json`).
+- **`template/.claude/settings.json`** is merged, never copied over an
+  existing one. Lists such as `permissions.deny` get missing entries
+  appended; a value the buyer already set is kept. The installer recognises
+  the starter's own hook registrations by their `command`, and replaces an
+  older registration with the new one on upgrade. So **don't change a hook's
+  `command` string lightly**: buyers upgrading from an older release would
+  keep the old registration as well as getting the new one. Changing the
+  matcher, timeout or other fields is fine. A permission rule removed from
+  the template also stays in upgraded repos; that's harmless for a deny rule,
+  but say so in the runbook.
+- **A new merged file** needs a case in `install.sh` (section 6) and in
+  `installer/merge.py`, and tests.
+- **A guardrail rule**: see [guardrails.md](guardrails.md). Every rule needs
+  test cases for what it blocks and for the nearby things it must allow.
+- **A skill**: update `docs/commands.md`, the README, and the protected
+  paths in `guardrails.json` if it ships as one the agent mustn't edit
+  (`test_guardrails.py` checks every shipped skill is protected).
+- Update the README's [How releases work](../README.md#how-releases-work)
+  list when a change touches what buyers depend on, and label it
+  `release:major` if it breaks an existing install.
 
 ## Releases
 

@@ -7,9 +7,6 @@
 [![platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20WSL-lightgrey)](#supported-platforms)
 [![python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)](#requirements)
 
-> **Status: work in progress.** The pieces below are landing one release at a
-> time. Until the quickstart is finished, treat this repo as a preview.
-
 A drop-in [Claude Code](https://claude.com/claude-code) setup for your
 repository. Clone it, run one command, and your agent works inside safe limits:
 
@@ -36,26 +33,49 @@ repository. Clone it, run one command, and your agent works inside safe limits:
 
 ## Install
 
-Today `install.sh` copies the files under `template/` into your repo. It
-won't overwrite a file you already have unless you pass `--force`. It writes
-only inside your repo: if a folder or file it would write to there (such as
-`.claude/`) is a symlink, it refuses and copies nothing, even with `--force`.
-A full quickstart, with settings merging and a walkthrough, comes in a later
-release.
+### Option 1: quickstart
 
-There are two ways to run it.
-
-### Option 1: run the installer yourself
+Clone the starter, then run one command, pointing it at the root of your
+repo:
 
 ```sh
 git clone https://github.com/McCarthyCode/claude-code-starter.git
 ./claude-code-starter/install.sh /path/to/your/repo
 ```
 
+Then restart Claude Code in your repo and fill in `CLAUDE.md`; the installer
+prints the next steps. [docs/walkthrough.md](docs/walkthrough.md) takes you
+from here to a working setup, step by step: trying a guardrail, setting up
+the bot identity, and your first `/pr`.
+
+What the installer does, whichever way you run it:
+
+- **Creates** the files under `template/` in your repo, at the same paths,
+  and makes the hooks executable.
+- **Merges** `.claude/settings.json` and `.claude/.gitignore` if you already
+  have them: your permissions, hooks and other settings stay, and the
+  starter's missing permission rules, hook registrations and ignore patterns
+  are added, once. If your `settings.json` can't be merged safely (it isn't
+  valid JSON, say), it refuses and says why.
+- **Refuses** to overwrite any other file you already have that differs,
+  such as your own `CLAUDE.md`, and lists them all without changing
+  anything. Re-run with `--force` to replace them.
+- **Writes only inside your repo.** If a folder or file it would write to
+  there (such as `.claude/`) is a symlink, it refuses and changes nothing,
+  even with `--force`. It runs no git commands and makes no network calls.
+- **Checks prerequisites** first: it stops if `python3` is missing or older
+  than 3.11, and warns if `openssl` or `gh` is missing (only the bot
+  identity needs them).
+
+`--dry-run` prints what it would create, merge, replace or skip, and any
+refusal, and changes nothing. Running it again is harmless, and running a
+newer release over an older install upgrades it: see
+[Updating](docs/walkthrough.md#updating-the-starter-later).
+
 ### Option 2: let Claude Code do it
 
 Start Claude Code in your repo and paste this prompt. It has Claude read the
-installer and list what it will copy before running it, stop and ask you
+installer and preview the install before running it, stop and ask you
 before overwriting anything, and leave committing to you. Depending on your
 permission settings, Claude Code also asks before each command it runs.
 
@@ -63,26 +83,33 @@ permission settings, Claude Code also asks before each command it runs.
 Install claude-code-starter (https://github.com/McCarthyCode/claude-code-starter)
 into this repository:
 
-1. Clone it with `git clone --depth 1` into a new temporary folder outside
-   this repo, for example one made by `mktemp -d`.
-2. Read install.sh from that clone in full. Before running it, tell me in a
-   few lines what it will do, and list the files under template/ that it
-   will copy into this repo.
-3. Run that install.sh with the root of this repo as its only argument
-   (`git rev-parse --show-toplevel`). Don't pass --force.
-4. If it reports conflicts, it copies nothing. Show me each conflicting file
-   and how it differs from the starter's version, then ask me whether to
-   re-run with --force. Only pass --force if I say yes.
-5. Show me what changed with `git status`, then delete the temporary clone.
-   If a guardrail blocks deleting it, tell me its path and I'll delete it.
-   Don't commit or push anything; I'll review and commit myself.
+1. Make a temporary folder with `mktemp -d /tmp/claude-code-starter.XXXXXX`
+   and note the path it prints. Clone the starter into it with
+   `git clone --depth 1`.
+2. Read install.sh from that clone in full. Then run it with `--dry-run`
+   and the root of this repo (`git rev-parse --show-toplevel`) as its
+   argument, and tell me in a few lines what it will create, merge and skip.
+3. Run that install.sh again without --dry-run. Don't pass --force.
+4. If it reports conflicts, it changes nothing. Show me each conflicting
+   file and how it differs from the starter's version, then ask me whether
+   to re-run with --force. Only pass --force if I say yes.
+5. Show me what changed with `git status`. Then delete the temporary folder
+   with `rm -rf` followed by the exact path from step 1, written out in
+   full rather than in a shell variable. If a guardrail still blocks that,
+   tell me the path and I'll delete it. Don't commit or push anything;
+   I'll review and commit myself.
 6. Finally, read the CLAUDE.md that was installed and offer to fill in its
-   TODO sections from what you can learn about this repo. Ask before editing it.
+   TODO sections from what you can learn about this repo. Ask before
+   editing it. Remind me to restart Claude Code so the hooks load.
 ```
 
+Step 5 is written for the guardrails: once they're active, `rm -r` outside
+the repo is allowed only inside a temporary folder such as `/tmp`, and only
+with a path the hook can read, not a variable it can't resolve.
+
 To undo an install before you commit: `install.sh` prints every file it
-copied. Delete the ones you don't want, and use `git restore <file>` to bring
-back a tracked file that `--force` replaced.
+created, merged or replaced. Delete the ones it created, and use
+`git restore <file>` to bring back a tracked file it merged or replaced.
 
 ## Guardrails
 
@@ -200,13 +227,13 @@ template/            what install.sh copies into your repo
     bot-identity.example.json  copy to bot-identity.local.json for the bot
     hooks/           guardrails.py, bot_identity.py, gh-bot
     skills/          /pr, /runbook, /review and guardrail-blocked
-install.sh           ./install.sh [--force] /path/to/repo
+install.sh           ./install.sh [--dry-run] [--force] /path/to/repo
+installer/merge.py   merges settings.json and .gitignore for install.sh
 tests/               pytest suite, including an end-to-end install test
-docs/                guides for using and maintaining the starter
+docs/                the walkthrough, and guides for using and maintaining
+                     the starter
 .github/workflows/   CI and release automation
 ```
-
-Planned, and not here yet: the walkthrough.
 
 ## How releases work
 
@@ -228,13 +255,15 @@ Here the "API" is what your repo depends on once the starter is installed:
   `.claude/skills/`), and the names of the commands and skills;
 - the `guardrails.json` format (see [docs/guardrails.md](docs/guardrails.md));
 - the hook registrations and permission rules in `.claude/settings.json`;
-- `install.sh`'s command line and flags (`--force`);
+- `install.sh`'s command line and flags (`--force`, `--dry-run`), and which
+  files it merges rather than copies;
 - the [requirements](#requirements) an install depends on: the oldest
   supported `python3` (3.11) and Claude Code version (v2.1.295). Raising
-  either one is a breaking change.
+  either one is a breaking change;
+- the bot identity config format (`.claude/bot-identity.local.json`; see
+  [docs/github-app-setup.md](docs/github-app-setup.md)).
 
-The bot identity config format joins this list when the bot identity setup
-ships. This repo doesn't use pre-release or build labels. While the version is
+This repo doesn't use pre-release or build labels. While the version is
 `0.x`, the starter is still taking shape, and as semver allows for `0.y.z`,
 a minor release may break things; from `1.0.0` on, only a major release will.
 

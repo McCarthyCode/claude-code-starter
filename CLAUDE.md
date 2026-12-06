@@ -14,12 +14,16 @@ installed into another repo with one command (`install.sh`).
 - `template/`: everything `install.sh` copies into a target repo. This is the
   product. Paths inside it mirror where the files land (`template/.claude/...`
   becomes `<repo>/.claude/...`).
-- `install.sh`: `./install.sh [--force] /path/to/repo`. Bash, must run on the
-  bash 3.2 that ships with macOS (no `mapfile`, no associative arrays).
+- `install.sh`: `./install.sh [--dry-run] [--force] /path/to/repo`. Bash,
+  must run on the bash 3.2 that ships with macOS (no `mapfile`, no
+  associative arrays) and on BSD tools.
+- `installer/merge.py`: merges `.claude/settings.json` and
+  `.claude/.gitignore` into a repo that already has them; `install.sh` runs
+  it. Standard library only, like `template/`.
 - Python: 3.11 (the oldest maintained release) through 3.15, standard
-  library only in anything under `template/`. `requires-python` in
-  `pyproject.toml` and the CI test matrix record the range; change them
-  together.
+  library only in anything under `template/` and `installer/`.
+  `requires-python` in `pyproject.toml` and the CI test matrix record the
+  range; change them together.
 - `tests/`: pytest. `test_install.py` runs `install.sh` end to end into a
   temporary git repo; `test_guardrails.py` feeds the guardrail hook
   Claude Code's hook JSON, case by case; `test_bot_identity.py` runs the bot
@@ -27,9 +31,10 @@ installed into another repo with one command (`install.sh`).
   generated at test time (never commit a key); `test_skills.py` checks the
   skills' frontmatter against the fields Claude Code documents, and that
   they name no paths outside the repo.
-- `docs/`: `maintaining.md` (CI and releases), `guardrails.md` (the guardrail
-  hook and the `guardrails.json` format), `github-app-setup.md` (the bot
-  identity), `commands.md` (the slash commands and skills) and
+- `docs/`: `walkthrough.md` (clone to a working setup), `maintaining.md`
+  (layout, CI, changing the template, releases), `guardrails.md` (the
+  guardrail hook and the `guardrails.json` format), `github-app-setup.md`
+  (the bot identity), `commands.md` (the slash commands and skills) and
   `runbooks/NNN.md` (one per PR).
 - `SECURITY.md`: supported versions, private reporting, and scope. Update its
   scope when a PR ships something security-relevant.
