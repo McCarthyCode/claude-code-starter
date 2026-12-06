@@ -69,7 +69,12 @@ changes go there rather than into the skills:
   it, including the "Never" list.
 
 To change what a command does, edit its `SKILL.md`; it's plain Markdown with
-a short YAML header. To add your own command, make
+a short YAML header. You edit it, not the agent: the [guardrails](guardrails.md)
+protect the four shipped skill folders, so the agent can't rewrite `/pr` or
+`/review` (or delete them, or copy another folder over them) and change what
+it's told to do. Skills you add stay editable by the agent unless you protect
+them too, with two lines in `protected-paths` (see
+[docs/guardrails.md](guardrails.md#path-patterns)). To add your own command, make
 `.claude/skills/<name>/SKILL.md` with at least a `description`; see
 `guardrail-blocked` for a skill Claude uses on its own, and the Claude Code
 [skills docs](https://code.claude.com/docs/en/skills) for every field.

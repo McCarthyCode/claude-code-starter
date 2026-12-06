@@ -1591,6 +1591,36 @@ def check_secret_args(name, args, ctx):
                     block(rule, f"`{name}` with `{t}`, which looks like a secret file. Secret files stay unread; use an example file such as .env.example, or ask the user")
 
 
+def landing_paths(name, sources, dest, ctx):
+    """Where cp, mv, install, ln or rsync put each source when the
+    destination is a folder: `cp -r x/pr .claude/skills/` writes
+    .claude/skills/pr. rsync with a trailing "/" on the source (and any of
+    them with "src/.") copies what's inside it instead, so each entry inside
+    counts."""
+    full = ctx.abspath(dest.text)
+    if dest.unknown or not (dest.text.endswith("/") or os.path.isdir(full)):
+        return []
+    landed = []
+    texts = []
+    for src in sources:
+        if src.unknown:
+            continue
+        if src.has_glob:
+            texts += sorted(glob.glob(ctx.abspath(src.text)))[:500]
+        else:
+            texts.append(src.text)
+    for text in texts:
+        if text.endswith("/.") or (name == "rsync" and text.endswith("/")):
+            try:
+                names = sorted(os.listdir(ctx.abspath(text)))[:500]
+            except OSError:
+                names = []
+        else:
+            names = [os.path.basename(os.path.normpath(text))]
+        landed += [Resolved(os.path.join(full, n)) for n in names if n not in ("", ".", "..")]
+    return landed
+
+
 def check_write_args(name, args, ctx):
     if not ctx.active("protected_paths"):
         return
@@ -1605,8 +1635,11 @@ def check_write_args(name, args, ctx):
     elif name in ("cp", "mv", "install", "ln", "rsync"):
         t_opt = [args[i + 1] for i, a in enumerate(args[:-1]) if a.text in ("-t", "--target-directory")]
         targets = t_opt or pos[-1:]
+        sources = pos if t_opt else pos[:-1]
         if name == "mv" or (name == "rsync" and "--remove-source-files" in words):
-            moved = pos if t_opt else pos[:-1]
+            moved = list(sources)
+        if targets and "-T" not in words and "--no-target-directory" not in words:
+            moved += landing_paths(name, sources, targets[-1], ctx)
     elif name == "sed" and any(w.startswith("-i") or w.startswith("--in-place") for w in words):
         has_e = any(w in ("-e", "-f", "--expression", "--file") for w in words)
         targets = pos if has_e else pos[1:]
